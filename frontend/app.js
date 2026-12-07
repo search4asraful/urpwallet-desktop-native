@@ -1,7 +1,7 @@
 import { closeActivePopover, enhanceAllControls } from './controls.js';
 import { icon } from './icons.js';
 import { openGDriveModal, openTransactionModal } from './modals.js';
-import { invoke, listen, toast } from './utils.js';
+import { invoke, listen, toast, wirePinBoxes } from './utils.js';
 import {
   renderAccounts,
   renderCategories,
@@ -178,20 +178,22 @@ function renderSidebar() {
   });
 }
 
+let unlockPinBoxes = null;
+
 function lockApp() {
   if (ctx.state?.settings?.pin_enabled !== 'true') return;
   ctx.locked = true;
-  const pinInput = document.getElementById('pin-input');
-  const pinEyeBtn = document.getElementById('pin-eye-btn');
-  pinInput.value = '';
-  pinInput.type = 'password';
-  if (pinEyeBtn) {
-    pinEyeBtn.innerHTML = icon('eye');
-    pinEyeBtn.title = 'Show PIN';
+  document.body.classList.add('app-locked');
+  if (unlockPinBoxes) {
+    unlockPinBoxes.clear();
+    unlockPinBoxes.setMasked(true);
   }
+  document.getElementById('pin-unlock-boxes')?.classList.remove('error');
+  const submitBtn = document.getElementById('pin-submit-btn');
+  if (submitBtn) submitBtn.disabled = true;
   document.getElementById('pin-error').classList.add('hidden');
   document.getElementById('pin-overlay').classList.remove('hidden');
-  pinInput.focus();
+  unlockPinBoxes?.focus(0);
 }
 
 async function submitPin() {
@@ -204,14 +206,15 @@ async function submitPin() {
     return;
   }
 
-  const pin = document.getElementById('pin-input').value;
-  if (!pin) return;
+  const pin = unlockPinBoxes ? unlockPinBoxes.getValue() : '';
+  if (pin.length < 4) return;
 
   try {
     const ok = await invoke('verify_master_pin', { pin });
     if (ok) {
       ctx.locked = false;
       ctx.pinAttempts = 0;
+      document.body.classList.remove('app-locked');
       document.getElementById('pin-overlay').classList.add('hidden');
       ctx.lastActivity = Date.now();
     } else {
@@ -224,7 +227,9 @@ async function submitPin() {
         errEl.textContent = `Incorrect PIN (${ctx.pinAttempts}/5)`;
       }
       errEl.classList.remove('hidden');
-      document.getElementById('pin-input').value = '';
+      document.getElementById('pin-unlock-boxes')?.classList.add('error');
+      unlockPinBoxes?.clear();
+      unlockPinBoxes?.focus(0);
     }
   } catch (e) {
     errEl.textContent = String(e);
@@ -276,25 +281,29 @@ async function init() {
 
   document.getElementById('btn-lock-app').onclick = lockApp;
   document.getElementById('pin-submit-btn').onclick = submitPin;
-  const pinInputEl = document.getElementById('pin-input');
+  const pinBoxesEl = document.getElementById('pin-unlock-boxes');
   const pinEyeBtn = document.getElementById('pin-eye-btn');
-  if (pinEyeBtn) {
-    pinEyeBtn.innerHTML = icon('eye');
-    pinEyeBtn.onclick = () => {
-      const show = pinInputEl.type === 'password';
-      pinInputEl.type = show ? 'text' : 'password';
-      pinEyeBtn.innerHTML = show ? icon('eyeOff') : icon('eye');
-      pinEyeBtn.title = show ? 'Hide PIN' : 'Show PIN';
-      pinInputEl.focus();
-    };
+  if (pinEyeBtn) pinEyeBtn.innerHTML = `${icon('eye')}<span>Show PIN</span>`;
+  if (pinBoxesEl) {
+    const submitBtn = document.getElementById('pin-submit-btn');
+    const errEl = document.getElementById('pin-error');
+    unlockPinBoxes = wirePinBoxes(pinBoxesEl, {
+      onChange: (val) => {
+        if (submitBtn) submitBtn.disabled = val.length < 4;
+        if (val.length > 0) {
+          pinBoxesEl.classList.remove('error');
+          errEl?.classList.add('hidden');
+        }
+      },
+      eyeBtn: pinEyeBtn,
+      eyeIcons: { eye: icon('eye'), eyeOff: icon('eyeOff') },
+    });
+    pinBoxesEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && unlockPinBoxes.getValue().length === 4) {
+        submitPin();
+      }
+    });
   }
-  pinInputEl.addEventListener('input', () => {
-    const cleaned = pinInputEl.value.replace(/\D/g, '');
-    if (pinInputEl.value !== cleaned) pinInputEl.value = cleaned;
-  });
-  pinInputEl.onkeydown = (e) => {
-    if (e.key === 'Enter') submitPin();
-  };
 
   // Activity tracking for auto-lock
   ['mousemove', 'keydown', 'mousedown'].forEach((ev) => {

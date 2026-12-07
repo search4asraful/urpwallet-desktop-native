@@ -119,7 +119,7 @@ pub fn get_app_snapshot(state: State<'_, AppState>) -> Result<AppSnapshot, Strin
 
     let net_worth = metrics::calculate_net_worth_breakdown(&accounts, &base_currency);
     let cash_flow = metrics::calculate_cash_flow(&all_txs, &month_prefix, &base_currency);
-    let sts = safe_to_spend::calculate_safe_to_spend(&budgets, today);
+    let sts = safe_to_spend::calculate_safe_to_spend_in_currency(&budgets, today, &base_currency);
     let monthly_trends =
         metrics::calculate_monthly_trends(&all_txs, today.year(), today.month(), 6, &base_currency);
     let weekly_flow =

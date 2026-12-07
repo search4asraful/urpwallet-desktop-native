@@ -73,17 +73,23 @@
   <!-- PIN Lock Overlay -->
   <div id="pin-overlay" class="pin-overlay hidden">
     <div class="pin-card">
-      <div class="pin-icon">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <div class="pin-hero primary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
       </div>
       <h2>urpwallet Locked</h2>
-      <p id="pin-subtitle" class="muted">Enter your Master PIN to unlock</p>
-      <div class="pin-input-wrap">
-        <input id="pin-input" type="password" inputmode="numeric" maxlength="12" class="pin-input" placeholder="••••••" autocomplete="off" />
-        <button id="pin-eye-btn" type="button" class="pin-eye-btn" title="Show PIN" aria-label="Show PIN"></button>
+      <p id="pin-subtitle" class="muted">Enter your 4-digit Master PIN to unlock</p>
+      <div>
+        <div class="pin-field-label">4-Digit PIN</div>
+        <div id="pin-unlock-boxes" class="pin-boxes">
+          <input type="password" inputmode="numeric" maxlength="1" class="pin-box" placeholder="•" autocomplete="off" aria-label="PIN digit 1" />
+          <input type="password" inputmode="numeric" maxlength="1" class="pin-box" placeholder="•" autocomplete="off" aria-label="PIN digit 2" />
+          <input type="password" inputmode="numeric" maxlength="1" class="pin-box" placeholder="•" autocomplete="off" aria-label="PIN digit 3" />
+          <input type="password" inputmode="numeric" maxlength="1" class="pin-box" placeholder="•" autocomplete="off" aria-label="PIN digit 4" />
+        </div>
       </div>
       <p id="pin-error" class="pin-error hidden"></p>
-      <button id="pin-submit-btn" class="btn btn-primary btn-full">Unlock</button>
+      <button id="pin-eye-btn" type="button" class="pin-eye-link" title="Show PIN" aria-label="Show PIN"></button>
+      <button id="pin-submit-btn" class="btn btn-primary btn-full" disabled>Unlock</button>
     </div>
   </div>
 

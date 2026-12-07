@@ -18,9 +18,11 @@ import {
 import {
   ACCOUNT_TYPES,
   CURRENCIES,
+  convertCurrency,
   esc,
   formatDate,
   formatMoney,
+  formatTime12h,
   invoke,
   toast,
   todayIso,
@@ -331,11 +333,12 @@ export function renderDashboard(root, state, ctx) {
                               <div>
                                 <div style="font-weight:600;">${esc(title)}</div>
                                 <div class="muted" style="font-size:11px;">${esc(item.account_name || '')}</div>
+                                ${tx.note ? `<div class="tx-row-note" title="${esc(tx.note)}">${esc(tx.note)}</div>` : ''}
                               </div>
                             </div>
                           </td>
                           <td class="tnum muted">${esc(formatDate(tx.date, dateFmt))}</td>
-                          <td class="tnum muted">${esc(tx.time || '—')}</td>
+                          <td class="tnum muted">${esc(formatTime12h(tx.time))}</td>
                           <td>
                             <span class="badge ${tx.status === 'cleared' ? 'badge-primary' : 'badge-warning'}">
                               ${tx.status === 'cleared' ? 'Cleared' : 'Pending'}
@@ -405,13 +408,15 @@ export function renderDashboard(root, state, ctx) {
               ? state.budgets
                   .slice(0, 3)
                   .map((bp) => {
-                    const pct = Math.min(100, Math.round(bp.spent_percentage));
-                    const barColor = bp.spent_percentage >= 100 ? 'var(--danger)' : bp.spent_percentage >= 80 ? 'var(--warning)' : 'var(--primary)';
+                    const limitInBase = convertCurrency(bp.budget.amount, bp.budget.currency || baseCurr, baseCurr, state.exchange_rates?.rates);
+                    const pctRaw = limitInBase > 0 ? (bp.spent / limitInBase) * 100 : 0;
+                    const pct = Math.min(100, Math.round(pctRaw));
+                    const barColor = pctRaw >= 100 ? 'var(--danger)' : pctRaw >= 80 ? 'var(--warning)' : 'var(--primary)';
                     return `
                       <div class="list-row" style="flex-direction:column;align-items:stretch;gap:6px;">
                         <div style="display:flex;justify-content:space-between;">
                           <span class="row-title">${esc(bp.budget.name)}</span>
-                          <span class="row-sub tnum maskable">${esc(formatMoney(bp.spent, bp.budget.currency, privacy))} / ${esc(formatMoney(bp.budget.amount, bp.budget.currency, privacy))} (${pct}%)</span>
+                          <span class="row-sub tnum maskable">${esc(formatMoney(bp.spent, baseCurr, privacy))} / ${esc(formatMoney(limitInBase, baseCurr, privacy))} (${pct}%)</span>
                         </div>
                         <div class="progress-track"><div class="progress-fill" style="width:${pct}%;background:${barColor};"></div></div>
                       </div>
@@ -618,12 +623,15 @@ export async function renderTransactions(root, state, ctx) {
   }
 
   const baseCurr = state.settings.base_currency || 'BDT';
+  const rates = state.exchange_rates?.rates;
   const dateFmt = state.settings.date_format || 'YYYY-MM-DD';
   let pageIncome = 0;
   let pageExpense = 0;
   for (const it of list) {
-    if (it.transaction.tx_type === 'income') pageIncome += it.transaction.amount;
-    else if (it.transaction.tx_type === 'expense') pageExpense += it.transaction.amount;
+    const txCurr = it.account_currency || it.transaction.currency || baseCurr;
+    const amt = convertCurrency(it.transaction.amount, txCurr, baseCurr, rates);
+    if (it.transaction.tx_type === 'income') pageIncome += amt;
+    else if (it.transaction.tx_type === 'expense') pageExpense += amt;
   }
   const pageNet = pageIncome - pageExpense;
 
@@ -815,12 +823,14 @@ export async function renderTransactions(root, state, ctx) {
                   let dayInc = 0;
                   let dayExp = 0;
                   for (const it of items) {
+                    const txCurr = it.account_currency || it.transaction.currency || baseCurr;
+                    const amt = convertCurrency(it.transaction.amount, txCurr, baseCurr, rates);
                     if (it.transaction.tx_type === 'income') {
-                      net += it.transaction.amount;
-                      dayInc += it.transaction.amount;
+                      net += amt;
+                      dayInc += amt;
                     } else if (it.transaction.tx_type === 'expense') {
-                      net -= it.transaction.amount;
-                      dayExp += it.transaction.amount;
+                      net -= amt;
+                      dayExp += amt;
                     }
                   }
                   const dayName = new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { weekday: 'long' });
@@ -857,8 +867,6 @@ export async function renderTransactions(root, state, ctx) {
                           const title = tx.payee || it.category_name || (tx.tx_type === 'transfer' ? 'Account Transfer' : 'Transaction');
                           const iconBg = it.category_color || (isExp ? '#F43F5E' : isInc ? '#14B8A6' : '#38BDF8');
                           const txIconName = isExp ? 'arrowUpRight' : isInc ? 'arrowDownLeft' : 'arrowLeftRight';
-                          const subtitleParts = [it.category_name || tx.tx_type];
-                          if (tx.note) subtitleParts.push(tx.note);
 
                           return `
                             <div class="tx-ledger-cols tx-ledger-row" data-id="${esc(tx.id)}">
@@ -872,7 +880,8 @@ export async function renderTransactions(root, state, ctx) {
                                 </div>
                                 <div class="tx-row-text">
                                   <div class="tx-row-title">${esc(title)}</div>
-                                  <div class="tx-row-sub">${esc(subtitleParts.join(' • '))}</div>
+                                  <div class="tx-row-sub">${esc(it.category_name || tx.tx_type)}</div>
+                                  ${tx.note ? `<div class="tx-row-note" title="${esc(tx.note)}">${esc(tx.note)}</div>` : ''}
                                 </div>
                               </div>
 
@@ -890,7 +899,7 @@ export async function renderTransactions(root, state, ctx) {
                                 }
                               </div>
 
-                              <div class="tx-col-time tnum muted">${esc(tx.time || '—')}</div>
+                              <div class="tx-col-time tnum muted">${esc(formatTime12h(tx.time))}</div>
 
                               <div class="tx-col-status">
                                 <span class="badge ${tx.status === 'cleared' ? 'badge-primary' : 'badge-warning'}">${tx.status === 'cleared' ? 'Cleared' : 'Pending'}</span>
@@ -1188,8 +1197,10 @@ export function renderPlan(root, state, ctx) {
           state.budgets.length
             ? state.budgets
                 .map((bp) => {
-                  const pct = Math.min(100, Math.round(bp.spent_percentage));
-                  const barColor = bp.spent_percentage >= 100 ? 'var(--danger)' : bp.spent_percentage >= 80 ? 'var(--warning)' : 'var(--primary)';
+                  const limitInBase = convertCurrency(bp.budget.amount, bp.budget.currency || baseCurr, baseCurr, state.exchange_rates?.rates);
+                  const pctRaw = limitInBase > 0 ? (bp.spent / limitInBase) * 100 : 0;
+                  const pct = Math.min(100, Math.round(pctRaw));
+                  const barColor = pctRaw >= 100 ? 'var(--danger)' : pctRaw >= 80 ? 'var(--warning)' : 'var(--primary)';
                   return `
                     <div class="card clickable budget-card" data-id="${esc(bp.budget.id)}" style="cursor:pointer;">
                       <div class="card-header">
@@ -1197,12 +1208,12 @@ export function renderPlan(root, state, ctx) {
                           <div class="card-title">${esc(bp.budget.name)}</div>
                           <div class="row-sub">${esc(bp.budget.period.toUpperCase())} • ${esc(formatDate(bp.budget.start_date, state.settings.date_format))} → ${esc(formatDate(bp.budget.end_date, state.settings.date_format))}</div>
                         </div>
-                        <span class="badge ${bp.spent_percentage >= 100 ? 'badge-danger' : bp.spent_percentage >= 80 ? 'badge-warning' : 'badge-primary'}">${Math.round(bp.spent_percentage)}%</span>
+                        <span class="badge ${pctRaw >= 100 ? 'badge-danger' : pctRaw >= 80 ? 'badge-warning' : 'badge-primary'}">${Math.round(pctRaw)}%</span>
                       </div>
                       <div class="progress-track" style="margin-bottom:10px;"><div class="progress-fill" style="width:${pct}%;background:${barColor};"></div></div>
                       <div style="display:flex;justify-content:space-between;font-size:12.5px;">
-                        <span class="tnum maskable">Spent: <strong>${esc(formatMoney(bp.spent, bp.budget.currency, privacy))}</strong></span>
-                        <span class="tnum maskable">Limit: <strong>${esc(formatMoney(bp.budget.amount, bp.budget.currency, privacy))}</strong></span>
+                        <span class="tnum maskable">Spent: <strong>${esc(formatMoney(bp.spent, baseCurr, privacy))}</strong></span>
+                        <span class="tnum maskable">Limit: <strong>${esc(formatMoney(limitInBase, baseCurr, privacy))}</strong></span>
                       </div>
                     </div>
                   `;
@@ -1295,8 +1306,9 @@ export function renderPlan(root, state, ctx) {
       </div>
     `;
   } else if (tab === 'goals') {
-    const totalSaved = state.goals.reduce((s, g) => s + g.current_amount, 0);
-    const totalTarget = state.goals.reduce((s, g) => s + g.target_amount, 0);
+    const rates = state.exchange_rates?.rates;
+    const totalSaved = state.goals.reduce((s, g) => s + convertCurrency(g.current_amount, g.currency || baseCurr, baseCurr, rates), 0);
+    const totalTarget = state.goals.reduce((s, g) => s + convertCurrency(g.target_amount, g.currency || baseCurr, baseCurr, rates), 0);
 
     const goalPct = totalTarget > 0 ? Math.min(100, (totalSaved / totalTarget) * 100) : 0;
 
@@ -1353,8 +1365,13 @@ export function renderPlan(root, state, ctx) {
       </div>
     `;
   } else if (tab === 'debts') {
-    const owedToMe = state.debts.filter((d) => d.debt_type === 'loan_owed_to_me' && d.status === 'active').reduce((s, d) => s + Math.max(0, d.amount - d.settled_amount), 0);
-    const iOwe = state.debts.filter((d) => d.debt_type === 'debt_i_owe' && d.status === 'active').reduce((s, d) => s + Math.max(0, d.amount - d.settled_amount), 0);
+    const rates = state.exchange_rates?.rates;
+    const owedToMe = state.debts
+      .filter((d) => d.debt_type === 'loan_owed_to_me' && d.status === 'active')
+      .reduce((s, d) => s + convertCurrency(Math.max(0, d.amount - d.settled_amount), d.currency || baseCurr, baseCurr, rates), 0);
+    const iOwe = state.debts
+      .filter((d) => d.debt_type === 'debt_i_owe' && d.status === 'active')
+      .reduce((s, d) => s + convertCurrency(Math.max(0, d.amount - d.settled_amount), d.currency || baseCurr, baseCurr, rates), 0);
 
     subHtml = `
       <div class="bento-grid grid-2" style="margin-bottom:18px;">
@@ -1735,12 +1752,13 @@ export async function renderReports(root, state, ctx) {
 // ============================================================================
 export function renderShopping(root, state, ctx) {
   const baseCurr = state.settings.base_currency || 'BDT';
+  const rates = state.exchange_rates?.rates;
   const privacy = state.privacyMode;
   const filter = ctx.shoppingFilter || 'all';
 
   const remainingEst = state.shopping_list
     .filter((i) => !i.is_checked && i.estimated_price)
-    .reduce((s, i) => s + i.estimated_price, 0);
+    .reduce((s, i) => s + convertCurrency(i.estimated_price, i.currency || baseCurr, baseCurr, rates), 0);
 
   const items = state.shopping_list.filter((i) => {
     if (filter === 'todo') return !i.is_checked;
@@ -1966,177 +1984,260 @@ export function renderSettings(root, state, ctx) {
   const notifications = s.notifications_enabled !== 'false';
   const cron = state.cron_status || {};
   const upd = state.update_info || {};
+  const ratesUpdated = state.exchange_rates?.last_updated
+    ? new Date(state.exchange_rates.last_updated).toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : 'Cached defaults';
 
   root.innerHTML = `
-    <div class="bento-grid grid-2">
-      <!-- Appearance & Regional -->
-      <div class="card">
-        <div class="card-header">
-          <div class="section-title-row">
-            <div class="section-icon">${icon('settings')}</div>
-            <span class="card-title">Appearance & Regional</span>
-          </div>
+    <div class="settings-shell">
+      <!-- 1. Preferences -->
+      <section class="settings-section">
+        <div class="settings-section-head">
+          ${icon('settings')}
+          <span class="settings-section-title">Preferences</span>
         </div>
-        <div class="form-grid">
-          <div class="form-group">
-            <label class="form-label">Theme Palette</label>
-            <select id="set-theme" class="select">
-              <option value="dark" ${(s.theme || 'dark') === 'dark' ? 'selected' : ''}>Dark Obsidian</option>
-              <option value="light" ${s.theme === 'light' ? 'selected' : ''}>Light</option>
-              <option value="oled" ${s.theme === 'oled' ? 'selected' : ''}>Midnight OLED</option>
-              <option value="emerald" ${s.theme === 'emerald' ? 'selected' : ''}>Emerald Forest</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Base Currency</label>
-            <select id="set-currency" class="select">
-              ${CURRENCIES.map((c) => `<option value="${c.code}" ${(s.base_currency || 'BDT') === c.code ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="form-group full">
-            <label class="form-label">Date Format</label>
-            <select id="set-datefmt" class="select">
-              <option value="YYYY-MM-DD" ${(s.date_format || 'YYYY-MM-DD') === 'YYYY-MM-DD' ? 'selected' : ''}>YYYY-MM-DD</option>
-              <option value="DD/MM/YYYY" ${s.date_format === 'DD/MM/YYYY' ? 'selected' : ''}>DD/MM/YYYY</option>
-              <option value="MM/DD/YYYY" ${s.date_format === 'MM/DD/YYYY' ? 'selected' : ''}>MM/DD/YYYY</option>
-            </select>
-          </div>
-          <div class="form-group full" style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;">
-            <div>
-              <div class="row-title">Exchange Rates</div>
-              <div class="row-sub">Updated: ${esc(state.exchange_rates?.last_updated || 'Cached defaults')}</div>
+        <div class="settings-card">
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Theme</div>
+              <div class="settings-row-desc">Color palette for the interface</div>
             </div>
-            <button id="set-refresh-rates" class="btn btn-info-soft btn-sm">Refresh Rates</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Security & Master PIN -->
-      <div class="card">
-        <div class="card-header">
-          <div class="section-title-row">
-            <div class="section-icon">${icon('lock')}</div>
-            <span class="card-title">Security & Master PIN</span>
-          </div>
-        </div>
-        <div class="form-grid">
-          <div class="form-group full" style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;">
-            <div>
-              <div class="row-title">Master PIN Lock</div>
-              <div class="row-sub">${pinEnabled ? 'Enabled (Argon2id)' : 'Disabled'}</div>
+            <div class="settings-row-control">
+              <div class="theme-pills" id="set-theme-pills">
+                ${[
+                  { id: 'dark', label: 'Dark', dot: '#11151e' },
+                  { id: 'light', label: 'Light', dot: '#ffffff' },
+                  { id: 'oled', label: 'OLED', dot: '#000000' },
+                  { id: 'emerald', label: 'Emerald', dot: '#064e3b' },
+                ]
+                  .map(
+                    (t) => `<button type="button" class="theme-pill ${(s.theme || 'dark') === t.id ? 'active' : ''}" data-theme-val="${t.id}">
+                      <span class="theme-dot" style="background:${t.dot};"></span>
+                      <span>${t.label}</span>
+                    </button>`
+                  )
+                  .join('')}
+              </div>
             </div>
-            <button id="set-pin-btn" class="btn ${pinEnabled ? 'btn-danger-soft' : 'btn-primary-soft'} btn-sm">
-              ${pinEnabled ? 'Disable PIN' : 'Enable PIN'}
-            </button>
           </div>
-          <div class="form-group full">
-            <label class="form-label">Auto-Lock Timeout</label>
-            <select id="set-autolock" class="select">
-              <option value="never" ${(s.auto_lock_timeout || 'never') === 'never' ? 'selected' : ''}>Never</option>
-              <option value="instant" ${s.auto_lock_timeout === 'instant' ? 'selected' : ''}>Instant (on hide to tray)</option>
-              <option value="1m" ${s.auto_lock_timeout === '1m' ? 'selected' : ''}>1 Minute Idle</option>
-              <option value="3m" ${s.auto_lock_timeout === '3m' ? 'selected' : ''}>3 Minutes Idle</option>
-              <option value="5m" ${s.auto_lock_timeout === '5m' ? 'selected' : ''}>5 Minutes Idle</option>
-            </select>
-          </div>
-        </div>
-      </div>
 
-      <!-- Background Service & Cron Jobs -->
-      <div class="card">
-        <div class="card-header">
-          <div class="section-title-row">
-            <div class="section-icon">${icon('refresh')}</div>
-            <span class="card-title">Background Service & Cron Jobs</span>
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Base Currency</div>
+              <div class="settings-row-desc">Rates updated: ${esc(ratesUpdated)}</div>
+            </div>
+            <div class="settings-row-control">
+              <select id="set-currency" class="select">
+                ${CURRENCIES.map((c) => `<option value="${c.code}" ${(s.base_currency || 'BDT') === c.code ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
+              </select>
+              <button id="set-refresh-rates" class="btn btn-ghost btn-sm" title="Refresh exchange rates" aria-label="Refresh exchange rates">${icon('refresh')}</button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Date Format</div>
+              <div class="settings-row-desc">Display format across tables and charts</div>
+            </div>
+            <div class="settings-row-control">
+              <select id="set-datefmt" class="select">
+                <option value="YYYY-MM-DD" ${(s.date_format || 'YYYY-MM-DD') === 'YYYY-MM-DD' ? 'selected' : ''}>YYYY-MM-DD</option>
+                <option value="DD/MM/YYYY" ${s.date_format === 'DD/MM/YYYY' ? 'selected' : ''}>DD/MM/YYYY</option>
+                <option value="MM/DD/YYYY" ${s.date_format === 'MM/DD/YYYY' ? 'selected' : ''}>MM/DD/YYYY</option>
+              </select>
+            </div>
           </div>
         </div>
-        <div class="list-stack">
-          <label class="list-row" style="cursor:pointer;">
-            <div>
-              <div class="row-title">Minimize to System Tray on Close</div>
-              <div class="row-sub">Keeps recurring bills, exchange rates & Drive sync running</div>
+      </section>
+
+      <!-- 2. Security -->
+      <section class="settings-section">
+        <div class="settings-section-head">
+          ${icon('lock')}
+          <span class="settings-section-title">Security</span>
+        </div>
+        <div class="settings-card">
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Master PIN Lock</div>
+              <div class="settings-row-desc">${pinEnabled ? 'Protected with Argon2id PIN' : 'No PIN required on launch'}</div>
+            </div>
+            <div class="settings-row-control">
+              <span class="badge ${pinEnabled ? 'badge-primary' : 'badge-neutral'}">${pinEnabled ? 'On' : 'Off'}</span>
+              <button id="set-pin-btn" class="btn ${pinEnabled ? 'btn-danger-soft' : 'btn-primary-soft'} btn-sm">
+                ${pinEnabled ? 'Disable' : 'Enable'}
+              </button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Auto-Lock Timeout</div>
+              <div class="settings-row-desc">Lock app automatically when idle or hidden</div>
+            </div>
+            <div class="settings-row-control">
+              <select id="set-autolock" class="select">
+                <option value="never" ${(s.auto_lock_timeout || 'never') === 'never' ? 'selected' : ''}>Never</option>
+                <option value="instant" ${s.auto_lock_timeout === 'instant' ? 'selected' : ''}>Instant (on hide)</option>
+                <option value="1m" ${s.auto_lock_timeout === '1m' ? 'selected' : ''}>1 Minute Idle</option>
+                <option value="3m" ${s.auto_lock_timeout === '3m' ? 'selected' : ''}>3 Minutes Idle</option>
+                <option value="5m" ${s.auto_lock_timeout === '5m' ? 'selected' : ''}>5 Minutes Idle</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Background & Notifications -->
+      <section class="settings-section">
+        <div class="settings-section-head">
+          ${icon('refresh')}
+          <span class="settings-section-title">Background &amp; Notifications</span>
+        </div>
+        <div class="settings-card">
+          <label class="settings-row" style="cursor:pointer;">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Minimize to System Tray</div>
+              <div class="settings-row-desc">Keep bills, exchange rates, and Drive sync running on close</div>
             </div>
             <span class="toggle-switch">
               <input id="set-tray" type="checkbox" ${minToTray ? 'checked' : ''} />
               <span class="toggle-slider"></span>
             </span>
           </label>
-          <label class="list-row" style="cursor:pointer;">
-            <div>
-              <div class="row-title">Launch Minimized at System Startup</div>
-              <div class="row-sub">Starts background cron service automatically on login</div>
+
+          <label class="settings-row" style="cursor:pointer;">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Launch at Startup</div>
+              <div class="settings-row-desc">Start minimized in the background on system login</div>
             </div>
             <span class="toggle-switch">
               <input id="set-autostart" type="checkbox" ${autostart ? 'checked' : ''} />
               <span class="toggle-slider"></span>
             </span>
           </label>
-          <label class="list-row" style="cursor:pointer;">
-            <div>
-              <div class="row-title">Desktop Notifications</div>
-              <div class="row-sub">Alerts for auto-recorded bills & app updates</div>
+
+          <label class="settings-row" style="cursor:pointer;">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Desktop Notifications</div>
+              <div class="settings-row-desc">Alerts for auto-recorded bills and available updates</div>
             </div>
             <span class="toggle-switch">
               <input id="set-notifs" type="checkbox" ${notifications ? 'checked' : ''} />
               <span class="toggle-slider"></span>
             </span>
           </label>
-          <div class="row-sub" style="padding:4px 2px;">
-            Last Bills Cron: ${esc(cron.last_bills_check || 'Pending')} •
-            Last Rates Cron: ${esc(cron.last_rates_check || 'Pending')} •
-            Last GDrive Cron: ${esc(cron.last_gdrive_check || 'Pending')}
-          </div>
-        </div>
-      </div>
 
-      <!-- Cloud & Portability -->
-      <div class="card">
-        <div class="card-header">
-          <div class="section-title-row">
-            <div class="section-icon">${icon('cloud')}</div>
-            <span class="card-title">Cloud, Storage & Portability</span>
+          <div class="settings-meta-strip">
+            <span>Bills: ${esc(cron.last_bills_check || 'Pending')}</span>
+            <span>Rates: ${esc(cron.last_rates_check || 'Pending')}</span>
+            <span>Drive: ${esc(cron.last_gdrive_check || 'Pending')}</span>
           </div>
         </div>
-        <div class="list-stack">
-          <div class="list-row">
-            <div style="min-width:0;"><div class="row-title">SQLite Database</div><div class="row-sub" style="overflow:hidden;text-overflow:ellipsis;">${esc(state.db_path)}</div></div>
-            <button id="set-db-path" class="btn btn-ghost btn-sm">Change</button>
-          </div>
-          <div class="list-row">
-            <div style="min-width:0;"><div class="row-title">Export Folder</div><div class="row-sub" style="overflow:hidden;text-overflow:ellipsis;">${esc(state.export_path)}</div></div>
-            <button id="set-exp-path" class="btn btn-ghost btn-sm">Change</button>
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">
-            <button id="set-gdrive" class="btn btn-info-soft btn-sm">Google Drive Sync</button>
-            <button id="set-exp-json" class="btn btn-primary-soft btn-sm">Export JSON Backup</button>
-            <button id="set-imp-json" class="btn btn-ghost btn-sm">Import JSON Backup</button>
-            <button id="set-exp-csv" class="btn btn-ghost btn-sm">Export CSV</button>
-            <button id="set-demo" class="btn btn-warning-soft btn-sm">Reset & Load Demo</button>
-          </div>
-        </div>
-      </div>
+      </section>
 
-      <!-- Updates -->
-      <div class="card" style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-        <div>
-          <div class="row-title">urpwallet Desktop v${esc(state.app_version)}</div>
-          <div class="row-sub">
-            ${upd.has_update ? `New version v${esc(upd.latest_version)} is available!` : `Up to date${upd.latest_version ? ` (latest: v${esc(upd.latest_version)})` : ''}`}
+      <!-- 4. Cloud & Data -->
+      <section class="settings-section">
+        <div class="settings-section-head">
+          ${icon('cloud')}
+          <span class="settings-section-title">Cloud &amp; Data</span>
+        </div>
+        <div class="settings-card">
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Google Drive Sync</div>
+              <div class="settings-row-desc">Sync ledger snapshots across Desktop and Android</div>
+            </div>
+            <div class="settings-row-control">
+              <button id="set-gdrive" class="btn btn-info-soft btn-sm">Manage</button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Database Location</div>
+              <div class="settings-row-desc" title="${esc(state.db_path)}">${esc(state.db_path)}</div>
+            </div>
+            <div class="settings-row-control">
+              <button id="set-db-path" class="btn btn-ghost btn-sm">Change</button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Export Folder</div>
+              <div class="settings-row-desc" title="${esc(state.export_path)}">${esc(state.export_path)}</div>
+            </div>
+            <div class="settings-row-control">
+              <button id="set-exp-path" class="btn btn-ghost btn-sm">Change</button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Backup &amp; Portability</div>
+              <div class="settings-row-desc">Export or restore your full ledger locally</div>
+            </div>
+            <div class="settings-row-control" style="flex-wrap:wrap;">
+              <button id="set-exp-json" class="btn btn-primary-soft btn-sm">Export JSON</button>
+              <button id="set-imp-json" class="btn btn-ghost btn-sm">Import JSON</button>
+              <button id="set-exp-csv" class="btn btn-ghost btn-sm">Export CSV</button>
+            </div>
           </div>
         </div>
-        <div style="display:flex;gap:8px;">
-          ${upd.has_update && upd.release_url ? `<button id="set-open-rel" class="btn btn-primary btn-sm">Download v${esc(upd.latest_version)}</button>` : ''}
-          <button id="set-check-upd" class="btn btn-ghost btn-sm">Check for Updates</button>
+      </section>
+
+      <!-- 5. Danger Zone -->
+      <section class="settings-section">
+        <div class="settings-section-head">
+          <span class="settings-section-title" style="color:var(--danger);">Danger Zone</span>
         </div>
-      </div>
+        <div class="settings-card danger">
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Reset &amp; Load Demo Data</div>
+              <div class="settings-row-desc">Replaces all current accounts, budgets, and transactions with sample data</div>
+            </div>
+            <div class="settings-row-control">
+              <button id="set-demo" class="btn btn-danger-soft btn-sm">Reset Data</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. About & Updates -->
+      <section class="settings-section">
+        <div class="settings-card">
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-title">urpwallet Desktop v${esc(state.app_version)}</div>
+              <div class="settings-row-desc">
+                ${upd.has_update ? `Update v${esc(upd.latest_version)} is available` : `Up to date${upd.latest_version ? ` (latest: v${esc(upd.latest_version)})` : ''}`}
+              </div>
+            </div>
+            <div class="settings-row-control">
+              ${upd.has_update && upd.release_url ? `<button id="set-open-rel" class="btn btn-primary btn-sm">Download v${esc(upd.latest_version)}</button>` : ''}
+              <button id="set-check-upd" class="btn btn-ghost btn-sm">Check Updates</button>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   `;
 
-  document.getElementById('set-theme').onchange = async (e) => {
-    await invoke('set_setting', { key: 'theme', value: e.target.value });
-    document.documentElement.setAttribute('data-theme', e.target.value);
-    await ctx.refresh();
-  };
+  document.querySelectorAll('#set-theme-pills .theme-pill').forEach((btn) => {
+    btn.onclick = async () => {
+      const val = btn.dataset.themeVal;
+      await invoke('set_setting', { key: 'theme', value: val });
+      document.documentElement.setAttribute('data-theme', val);
+      await ctx.refresh();
+    };
+  });
   document.getElementById('set-currency').onchange = async (e) => {
     await invoke('set_setting', { key: 'base_currency', value: e.target.value });
     await ctx.refresh();

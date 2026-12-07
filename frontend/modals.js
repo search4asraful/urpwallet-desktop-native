@@ -11,12 +11,22 @@ import {
   formatDate,
   formatMoney,
   invoke,
+  listen,
   nowTimeHm,
+  renderPinBoxesHtml,
   toast,
   todayIso,
+  wirePinBoxes,
 } from './utils.js';
 
-function showModal(html) {
+let activeModalCleanup = null;
+
+function showModal(html, onCleanup = null) {
+  if (activeModalCleanup && activeModalCleanup !== onCleanup) {
+    activeModalCleanup();
+    activeModalCleanup = null;
+  }
+  activeModalCleanup = onCleanup;
   closeActivePopover();
   const backdrop = document.getElementById('modal-backdrop');
   const container = document.getElementById('modal-container');
@@ -29,6 +39,10 @@ function showModal(html) {
 }
 
 export function closeModal() {
+  if (activeModalCleanup) {
+    activeModalCleanup();
+    activeModalCleanup = null;
+  }
   closeActivePopover();
   const backdrop = document.getElementById('modal-backdrop');
   const container = document.getElementById('modal-container');
@@ -1203,35 +1217,250 @@ export function openTagModal(refresh, existing = null) {
   };
 }
 
-export async function openGDriveModal(refresh) {
-  const gd = await invoke('get_gdrive_state');
+function formatDriveTime(iso) {
+  if (!iso) return 'Never';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
 
-  const renderGDrive = async (backups = null) => {
-    showModal(`
-      <div class="modal-header">
-        <div class="modal-title">Google Drive Cloud Sync</div>
-        <button class="icon-btn" id="m-close">${icon('close')}</button>
-      </div>
+function formatBackupDateTime(file) {
+  if (file.created_time) return formatDriveTime(file.created_time);
+  const m = String(file.name || '').match(/(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/);
+  if (m) {
+    return formatDriveTime(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`);
+  }
+  return file.name || 'Backup';
+}
+
+function formatDriveSize(raw) {
+  if (!raw) return '';
+  const bytes = Number(raw);
+  if (!Number.isFinite(bytes) || bytes <= 0) return String(raw);
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export async function openGDriveModal(refresh) {
+  let unlistenUpdated = null;
+  let unlistenError = null;
+  let gd;
+  let backups = null;
+  let loadingBackups = false;
+  let awaitingOAuth = false;
+  let uploading = false;
+
+  const cleanup = () => {
+    if (unlistenUpdated) {
+      unlistenUpdated();
+      unlistenUpdated = null;
+    }
+    if (unlistenError) {
+      unlistenError();
+      unlistenError = null;
+    }
+  };
+
+  [gd, unlistenUpdated, unlistenError] = await Promise.all([
+    invoke('get_gdrive_state'),
+    listen('gdrive-updated', async () => {
+      const wasDisconnected = !gd.connected;
+      gd = await invoke('get_gdrive_state');
+      awaitingOAuth = false;
+      if (document.getElementById('gd-modal-root')) {
+        if (wasDisconnected && gd.connected) {
+          toast('Google Drive connected', 'success');
+        }
+        render();
+        if (gd.connected && !backups) fetchBackups();
+      }
+      await refresh();
+    }),
+    listen('gdrive-oauth-error', () => {
+      awaitingOAuth = false;
+      if (document.getElementById('gd-modal-root')) render();
+    }),
+  ]);
+
+  loadingBackups = gd.connected;
+
+  const persistConfig = async (overrides = {}) => {
+    const cidEl = document.getElementById('gd-cid');
+    const csecEl = document.getElementById('gd-csec');
+    const syncEl = document.getElementById('gd-sync');
+    const retEl = document.getElementById('gd-ret');
+    const next = {
+      clientId: overrides.clientId ?? (cidEl ? cidEl.value : gd.client_id),
+      clientSecret: overrides.clientSecret ?? (csecEl ? csecEl.value : gd.client_secret),
+      autoSync: overrides.autoSync ?? (syncEl ? syncEl.value : gd.auto_sync || 'daily'),
+      retentionCount: overrides.retentionCount ?? parseInt((retEl ? retEl.value : gd.retention_count) || '10', 10),
+    };
+    await invoke('save_gdrive_settings', next);
+    gd = await invoke('get_gdrive_state');
+  };
+
+  const bindTwoStep = (btn, armedHtml, onConfirmed) => {
+    let timer = null;
+    const origHtml = btn.innerHTML;
+    btn.onclick = async () => {
+      if (btn.dataset.armed !== '1') {
+        btn.dataset.armed = '1';
+        btn.innerHTML = armedHtml;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          btn.dataset.armed = '';
+          btn.innerHTML = origHtml;
+        }, 3000);
+        return;
+      }
+      clearTimeout(timer);
+      btn.disabled = true;
+      await onConfirmed();
+    };
+  };
+
+  const renderBackupsListHtml = () => {
+    if (loadingBackups && !backups) {
+      return '<div class="muted" style="font-size:12px;padding:10px 0;">Loading snapshots...</div>';
+    }
+    if (!backups || !backups.length) {
+      return '<div class="muted" style="font-size:12px;padding:10px 0;">No snapshots in urpwallet_backups yet.</div>';
+    }
+    return `<div class="list-stack">
+      ${backups
+        .map(
+          (f) => `<div class="list-row" title="${esc(f.name)}">
+            <div style="min-width:0;">
+              <div class="row-title" style="font-size:12.5px;">${esc(formatBackupDateTime(f))}</div>
+              <div class="row-sub">${f.size ? esc(formatDriveSize(f.size)) : 'Snapshot'}</div>
+            </div>
+            <div class="row-right" style="flex-shrink:0;">
+              <button type="button" class="btn btn-primary-soft btn-sm gd-restore" data-id="${esc(f.id)}" title="Restore snapshot" aria-label="Restore snapshot">${icon('restore')}</button>
+              <button type="button" class="btn btn-danger-soft btn-sm gd-del" data-id="${esc(f.id)}" title="Delete snapshot" aria-label="Delete snapshot">${icon('trash')}</button>
+            </div>
+          </div>`
+        )
+        .join('')}
+    </div>`;
+  };
+
+  const bindBackupRowActions = () => {
+    document.querySelectorAll('.gd-restore').forEach((btn) => {
+      bindTwoStep(btn, `${icon('check')}<span>Sure?</span>`, async () => {
+        try {
+          await invoke('gdrive_restore_backup', { fileId: btn.dataset.id });
+          toast('Backup restored successfully', 'success');
+          closeModal();
+          await refresh();
+        } catch (err) {
+          btn.disabled = false;
+          toast(String(err), 'error');
+        }
+      });
+    });
+
+    document.querySelectorAll('.gd-del').forEach((btn) => {
+      bindTwoStep(btn, `${icon('check')}<span>Sure?</span>`, async () => {
+        try {
+          await invoke('gdrive_delete_backup', { fileId: btn.dataset.id });
+          toast('Backup deleted', 'success');
+          await fetchBackups();
+        } catch (err) {
+          btn.disabled = false;
+          toast(String(err), 'error');
+        }
+      });
+    });
+  };
+
+  const updateBackupsInPlace = () => {
+    const listEl = document.getElementById('gd-backups-list');
+    const countEl = document.getElementById('gd-backups-count');
+    const refreshBtn = document.getElementById('gd-refresh');
+    if (listEl) {
+      listEl.innerHTML = renderBackupsListHtml();
+      bindBackupRowActions();
+    }
+    if (countEl) {
+      countEl.textContent = backups ? `(${backups.length})` : '';
+    }
+    if (refreshBtn) {
+      refreshBtn.disabled = loadingBackups;
+      refreshBtn.style.opacity = loadingBackups ? '0.5' : '1';
+    }
+  };
+
+  const fetchBackups = async () => {
+    loadingBackups = true;
+    updateBackupsInPlace();
+    try {
+      backups = await invoke('gdrive_list_backups');
+    } catch (err) {
+      backups = [];
+      toast(`Could not load Drive backups: ${err}`, 'error');
+    } finally {
+      loadingBackups = false;
+      updateBackupsInPlace();
+    }
+  };
+
+  const renderDisconnected = () => `
+    <div id="gd-modal-root">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-        <span class="badge ${gd.connected ? 'badge-primary' : 'badge-neutral'}">
-          ${gd.connected ? 'Connected' : 'Not Connected'}
-        </span>
-        <span class="muted" style="font-size:12px;">
-          ${gd.last_backup_at ? `Last backup: ${esc(gd.last_backup_at)}` : 'No backups yet'}
-        </span>
+        <span class="badge badge-neutral">Not Connected</span>
+        <span class="muted" style="font-size:12px;"><code>urpwallet_backups</code></span>
       </div>
       ${gd.last_backup_error ? `<div class="badge badge-danger" style="margin-bottom:12px;width:100%;">${esc(gd.last_backup_error)}</div>` : ''}
-      <form id="gd-form" class="form-grid">
+      <form id="gd-connect-form" class="form-grid">
         <div class="form-group full">
           <label class="form-label">OAuth Client ID</label>
-          <input id="gd-cid" class="input" value="${esc(gd.client_id)}" placeholder="xxx.apps.googleusercontent.com" />
+          <input id="gd-cid" class="input" value="${esc(gd.client_id)}" placeholder="xxx.apps.googleusercontent.com" autocomplete="off" />
         </div>
         <div class="form-group full">
           <label class="form-label">OAuth Client Secret</label>
-          <input id="gd-csec" class="input" type="password" value="${esc(gd.client_secret)}" placeholder="GOCSPX-..." />
+          <input id="gd-csec" class="input" type="password" value="${esc(gd.client_secret)}" placeholder="GOCSPX-..." autocomplete="off" />
         </div>
+        <div class="form-group full" style="margin-top:4px;">
+          <button type="submit" id="gd-connect" class="btn btn-primary btn-full" ${awaitingOAuth ? 'disabled' : ''}>
+            ${icon('cloud')}
+            <span>${awaitingOAuth ? 'Waiting for browser...' : 'Connect Google Drive'}</span>
+          </button>
+        </div>
+      </form>
+      <details style="margin-top:14px;border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
+        <summary style="cursor:pointer;font-weight:600;font-size:12px;">Setup Guide (Desktop + Android Sync)</summary>
+        <ol style="margin:8px 0 0 16px;padding:0;display:flex;flex-direction:column;gap:5px;font-size:12px;line-height:1.45;color:var(--text-muted);">
+          <li>In <strong>Google Cloud Console</strong>, select the <strong>same project</strong> as your Android app so both share <code>urpwallet_backups</code> under <code>drive.file</code>.</li>
+          <li>Enable <strong>Google Drive API</strong> and add your Google email as a <strong>Test User</strong> on the OAuth consent screen.</li>
+          <li>Create a <strong>Desktop app</strong> OAuth 2.0 Client ID (<code>http://127.0.0.1:9008</code> loopback is automatic).</li>
+          <li>Paste the Client ID &amp; Secret above, click <strong>Connect Google Drive</strong>, and allow <strong>Google Drive file access</strong>.</li>
+        </ol>
+      </details>
+    </div>
+  `;
+
+  const renderConnected = () => `
+    <div id="gd-modal-root">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <span class="badge badge-primary">Connected</span>
+          <span class="muted" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            ${esc(formatDriveTime(gd.last_backup_at))}
+          </span>
+        </div>
+        <button type="button" id="gd-disconnect" class="btn btn-danger-soft btn-sm" title="Disconnect Google Drive" aria-label="Disconnect Google Drive">${icon('unlink')}</button>
+      </div>
+      ${gd.last_backup_error ? `<div class="badge badge-danger" style="margin-bottom:12px;width:100%;">${esc(gd.last_backup_error)}</div>` : ''}
+      <div class="form-grid" style="margin-bottom:14px;">
         <div class="form-group">
-          <label class="form-label">Auto-Sync Schedule</label>
+          <label class="form-label">Auto-Sync</label>
           <select id="gd-sync" class="select">
             <option value="manual" ${gd.auto_sync === 'manual' ? 'selected' : ''}>Manual Only</option>
             <option value="hourly" ${gd.auto_sync === 'hourly' ? 'selected' : ''}>Every Hour</option>
@@ -1241,237 +1470,233 @@ export async function openGDriveModal(refresh) {
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label">Retention Count</label>
-          <input id="gd-ret" data-kind="digits" class="input tnum" type="text" maxlength="2" value="${gd.retention_count || 5}" />
+          <label class="form-label">Keep Snapshots</label>
+          <input id="gd-ret" data-kind="digits" class="input tnum" type="text" maxlength="2" value="${gd.retention_count || 10}" />
         </div>
-        <div class="form-group full" style="display:flex;flex-direction:row;flex-wrap:wrap;gap:8px;margin-top:4px;">
-          <button type="submit" class="btn btn-ghost btn-sm">Save Config</button>
-          ${
-            !gd.connected
-              ? `<button type="button" id="gd-connect" class="btn btn-primary btn-sm">Connect Google Drive</button>`
-              : `<button type="button" id="gd-upload" class="btn btn-primary btn-sm">Backup Now</button>
-                 <button type="button" id="gd-list" class="btn btn-info-soft btn-sm">List Backups</button>
-                 <button type="button" id="gd-disconnect" class="btn btn-danger-soft btn-sm">Disconnect</button>`
-          }
-        </div>
-      </form>
-      <div id="gd-backups-list" style="margin-top:16px;">
-        ${
-          backups
-            ? `<div class="card-title" style="margin-bottom:8px;">Remote Backups (${backups.length})</div>
-               <div class="list-stack">
-                 ${
-                   backups.length
-                     ? backups
-                         .map(
-                           (f) => `<div class="list-row">
-                             <div>
-                               <div class="row-title">${esc(f.name)}</div>
-                               <div class="row-sub">${esc(f.created_time || '')} ${f.size ? `• ${esc(f.size)}` : ''}</div>
-                             </div>
-                             <div class="row-right">
-                               <button class="btn btn-primary-soft btn-sm gd-restore" data-id="${esc(f.id)}">Restore</button>
-                               <button class="btn btn-danger-soft btn-sm gd-del" data-id="${esc(f.id)}">Delete</button>
-                             </div>
-                           </div>`
-                         )
-                         .join('')
-                     : '<div class="muted">No backup files found in urpwallet_backups.</div>'
-                 }
-               </div>`
-            : gd.connected
-              ? '<div class="muted" style="font-size:12px;">Loading remote backups from urpwallet_backups...</div>'
-              : ''
-        }
       </div>
-      <details ${!gd.connected ? 'open' : ''} style="margin-top:16px;border:1px solid var(--border);border-radius:12px;padding:12px 14px;background:var(--surface-2, rgba(255,255,255,0.02));">
-        <summary style="cursor:pointer;font-weight:600;font-size:13px;">Google Drive Setup &amp; Cross-Device Sync Guide</summary>
-        <ol style="margin:10px 0 0 18px;padding:0;display:flex;flex-direction:column;gap:6px;font-size:12px;line-height:1.5;color:var(--text-muted);">
-          <li>Open <strong>Google Cloud Console</strong> and select the <strong>same project</strong> used by your Android app (required so both apps share the <code>urpwallet_backups</code> folder under the <code>drive.file</code> scope).</li>
-          <li>Ensure the <strong>Google Drive API</strong> is enabled for that project.</li>
-          <li>Under <strong>OAuth consent screen (Audience)</strong>, add your Google email as a <strong>Test User</strong> if the app is in Testing mode.</li>
-          <li>Create an OAuth 2.0 Client ID of type <strong>Desktop app</strong> (loopback redirect <code>http://127.0.0.1:9008</code> is handled automatically).</li>
-          <li>Paste your Desktop <strong>Client ID</strong> and <strong>Client Secret</strong> above and click <strong>Connect Google Drive</strong>.</li>
-          <li>If Google warns <em>"Google hasn't verified this app"</em>, click <strong>Advanced → Go to urpwallet (unsafe)</strong> and check the box allowing <strong>Google Drive file access</strong>.</li>
-          <li>Once connected, backups from both Desktop and Android appear in <code>urpwallet_backups</code> and can be restored on either device.</li>
-        </ol>
-      </details>
-    `);
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+        <div class="card-title">Snapshots <span id="gd-backups-count" class="muted" style="font-weight:500;">${backups ? `(${backups.length})` : ''}</span></div>
+        <div style="display:flex;gap:6px;">
+          <button type="button" id="gd-refresh" class="btn btn-ghost btn-sm" title="Refresh snapshots" aria-label="Refresh snapshots" ${loadingBackups ? 'disabled' : ''}>${icon('refresh')}</button>
+          <button type="button" id="gd-upload" class="btn btn-primary btn-sm" ${uploading ? 'disabled' : ''}>
+            ${icon('upload')}
+            <span>${uploading ? 'Uploading...' : 'Backup'}</span>
+          </button>
+        </div>
+      </div>
+      <div id="gd-backups-list" style="max-height:220px;overflow-y:auto;">
+        ${renderBackupsListHtml()}
+      </div>
+    </div>
+  `;
+
+  const render = () => {
+    showModal(
+      `
+        <div class="modal-header">
+          <div class="modal-title" style="display:flex;align-items:center;gap:8px;">
+            <span style="display:inline-flex;width:18px;height:18px;">${icon('cloud')}</span>
+            <span>Google Drive</span>
+          </div>
+          <button class="icon-btn" id="m-close">${icon('close')}</button>
+        </div>
+        ${gd.connected ? renderConnected() : renderDisconnected()}
+      `,
+      cleanup
+    );
 
     document.getElementById('m-close').onclick = closeModal;
 
-    const saveCfg = async () => {
-      await invoke('save_gdrive_settings', {
-        clientId: document.getElementById('gd-cid').value,
-        clientSecret: document.getElementById('gd-csec').value,
-        autoSync: document.getElementById('gd-sync').value,
-        retentionCount: parseInt(document.getElementById('gd-ret').value || '5', 10),
-      });
-    };
+    if (!gd.connected) {
+      document.getElementById('gd-connect-form').onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          await persistConfig();
+          awaitingOAuth = true;
+          render();
+          await invoke('start_gdrive_oauth');
+          toast('Authorize in your browser to finish connecting', 'info');
+        } catch (err) {
+          awaitingOAuth = false;
+          render();
+          toast(String(err), 'error');
+        }
+      };
+      return;
+    }
 
-    document.getElementById('gd-form').onsubmit = async (e) => {
-      e.preventDefault();
+    document.getElementById('gd-sync').onchange = async () => {
       try {
-        await saveCfg();
-        toast('Google Drive config saved', 'success');
+        await persistConfig();
+        toast('Auto-sync schedule updated', 'success');
       } catch (err) {
         toast(String(err), 'error');
       }
     };
 
-    if (!gd.connected) {
-      document.getElementById('gd-connect').onclick = async () => {
-        try {
-          await saveCfg();
-          await invoke('start_gdrive_oauth');
-          toast('Opened browser for Google authorization...', 'info');
-        } catch (err) {
-          toast(String(err), 'error');
-        }
-      };
-    } else {
-      document.getElementById('gd-upload').onclick = async () => {
-        try {
-          toast('Uploading backup...', 'info');
-          await invoke('gdrive_upload_now');
-          toast('Backup uploaded to Google Drive', 'success');
-          const list = await invoke('gdrive_list_backups');
-          await renderGDrive(list);
-          await refresh();
-        } catch (err) {
-          toast(String(err), 'error');
-        }
-      };
+    document.getElementById('gd-ret').onchange = async () => {
+      try {
+        await persistConfig();
+        toast('Retention count updated', 'success');
+      } catch (err) {
+        toast(String(err), 'error');
+      }
+    };
 
-      document.getElementById('gd-list').onclick = async () => {
-        try {
-          const list = await invoke('gdrive_list_backups');
-          await renderGDrive(list);
-        } catch (err) {
-          toast(String(err), 'error');
-        }
-      };
+    document.getElementById('gd-refresh').onclick = fetchBackups;
 
-      document.getElementById('gd-disconnect').onclick = async () => {
-        await invoke('disconnect_gdrive');
-        toast('Disconnected Google Drive', 'info');
-        closeModal();
+    document.getElementById('gd-upload').onclick = async () => {
+      uploading = true;
+      const uploadBtn = document.getElementById('gd-upload');
+      if (uploadBtn) {
+        uploadBtn.disabled = true;
+        uploadBtn.innerHTML = `${icon('upload')}<span>Uploading...</span>`;
+      }
+      try {
+        await invoke('gdrive_upload_now');
+        gd = await invoke('get_gdrive_state');
+        toast('Backup uploaded to Google Drive', 'success');
+        await fetchBackups();
         await refresh();
-      };
+      } catch (err) {
+        toast(String(err), 'error');
+      } finally {
+        uploading = false;
+        if (document.getElementById('gd-modal-root')) render();
+      }
+    };
 
-      document.querySelectorAll('.gd-restore').forEach((btn) => {
-        btn.onclick = async () => {
-          try {
-            await invoke('gdrive_restore_backup', { fileId: btn.dataset.id });
-            toast('Backup restored successfully', 'success');
-            closeModal();
-            await refresh();
-          } catch (err) {
-            toast(String(err), 'error');
-          }
-        };
-      });
+    bindTwoStep(document.getElementById('gd-disconnect'), `${icon('check')}<span>Sure?</span>`, async () => {
+      await invoke('disconnect_gdrive');
+      gd = await invoke('get_gdrive_state');
+      backups = null;
+      awaitingOAuth = false;
+      toast('Disconnected Google Drive', 'info');
+      render();
+      await refresh();
+    });
 
-      document.querySelectorAll('.gd-del').forEach((btn) => {
-        btn.onclick = async () => {
-          try {
-            await invoke('gdrive_delete_backup', { fileId: btn.dataset.id });
-            toast('Backup deleted', 'success');
-            const list = await invoke('gdrive_list_backups');
-            await renderGDrive(list);
-          } catch (err) {
-            toast(String(err), 'error');
-          }
-        };
-      });
-    }
+    bindBackupRowActions();
   };
 
-  await renderGDrive();
-
+  render();
   if (gd.connected) {
-    try {
-      const list = await invoke('gdrive_list_backups');
-      if (document.getElementById('gd-backups-list')) {
-        await renderGDrive(list);
-      }
-    } catch (err) {
-      const listEl = document.getElementById('gd-backups-list');
-      if (listEl) {
-        listEl.innerHTML = `<div class="muted" style="font-size:12px;">Could not load remote backups: ${esc(String(err))}</div>`;
-      }
-    }
+    fetchBackups();
   }
 }
 
 export function openPinSetupModal(refresh, pinEnabled) {
   showModal(`
-    <div class="modal-header">
-      <div class="modal-title">${pinEnabled ? 'Disable Master PIN' : 'Enable Master PIN'}</div>
-      <button class="icon-btn" id="m-close">${icon('close')}</button>
-    </div>
-    <form id="pin-setup-form" class="form-grid">
-      <div class="form-group full" style="text-align:center;margin-bottom:4px;">
-        <div class="pin-icon" style="margin-bottom:10px;">${icon('lock')}</div>
-        <p class="muted" style="font-size:12.5px;">
+    <form id="pin-setup-form" class="pin-modal-shell">
+      <button type="button" class="icon-btn pin-modal-close" id="m-close">${icon('close')}</button>
+      <div class="pin-hero ${pinEnabled ? 'danger' : 'primary'}">${icon('lock')}</div>
+      <div>
+        <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;">${pinEnabled ? 'Disable Master PIN' : 'Enable Master PIN'}</h2>
+        <p class="muted" style="margin:0;font-size:13px;line-height:1.45;">
           ${pinEnabled
-            ? 'Enter your current Master PIN to disable startup & auto-lock protection.'
-            : 'Choose a 4–12 digit numeric PIN (hashed locally with Argon2id).'}
+            ? 'Enter your 4-digit Master PIN to remove lock protection.'
+            : 'Choose a 4-digit numeric PIN for lock protection.'}
         </p>
       </div>
-      <div class="form-group full">
-        <label class="form-label">${pinEnabled ? 'Current Master PIN' : 'New Master PIN (digits only)'}</label>
-        <div class="pin-input-wrap">
-          <input id="ps-pin" data-kind="digits" class="pin-input" type="password" maxlength="12" required autofocus placeholder="••••" autocomplete="off" />
-          <button type="button" class="pin-eye-btn" data-target="ps-pin" title="Show PIN" aria-label="Show PIN">${icon('eye')}</button>
-        </div>
+      <div>
+        <div class="pin-field-label">${pinEnabled ? 'Current 4-Digit PIN' : 'New 4-Digit PIN'}</div>
+        ${renderPinBoxesHtml('ps-pin-boxes', true).replace('class="pin-boxes"', `class="pin-boxes ${pinEnabled ? 'danger' : ''}"`)}
       </div>
       ${
         !pinEnabled
-          ? `<div class="form-group full">
-              <label class="form-label">Confirm Master PIN</label>
-              <div class="pin-input-wrap">
-                <input id="ps-pin-confirm" data-kind="digits" class="pin-input" type="password" maxlength="12" required placeholder="••••" autocomplete="off" />
-                <button type="button" class="pin-eye-btn" data-target="ps-pin-confirm" title="Show PIN" aria-label="Show PIN">${icon('eye')}</button>
-              </div>
+          ? `<div>
+              <div class="pin-field-label">Confirm 4-Digit PIN</div>
+              ${renderPinBoxesHtml('ps-pin-confirm-boxes', false)}
             </div>`
           : ''
       }
-      <div class="modal-footer full" style="grid-column:1/-1;">
+      <p id="ps-error" class="pin-error hidden" style="margin:0;"></p>
+      <button type="button" id="ps-eye" class="pin-eye-link" title="Show PIN" aria-label="Show PIN">
+        ${icon('eye')}<span>Show PIN</span>
+      </button>
+      <div class="pin-modal-actions">
         <button type="button" class="btn btn-ghost" id="m-cancel">Cancel</button>
-        <button type="submit" class="btn ${pinEnabled ? 'btn-danger' : 'btn-primary'}">
+        <button type="submit" id="ps-submit" class="btn ${pinEnabled ? 'btn-danger' : 'btn-primary'}" disabled>
           ${pinEnabled ? 'Disable PIN' : 'Enable PIN'}
         </button>
       </div>
     </form>
   `);
 
-  document.querySelectorAll('#pin-setup-form .pin-eye-btn').forEach((btn) => {
-    btn.onclick = () => {
-      const target = document.getElementById(btn.dataset.target);
-      if (!target) return;
-      const show = target.type === 'password';
-      target.type = show ? 'text' : 'password';
-      btn.innerHTML = show ? icon('eyeOff') : icon('eye');
-      btn.title = show ? 'Hide PIN' : 'Show PIN';
-      target.focus();
-    };
+  const eyeIcons = { eye: icon('eye'), eyeOff: icon('eyeOff') };
+  const eyeBtn = document.getElementById('ps-eye');
+  const submitBtn = document.getElementById('ps-submit');
+  const errEl = document.getElementById('ps-error');
+  const pinBoxesEl = document.getElementById('ps-pin-boxes');
+  const confirmBoxesEl = document.getElementById('ps-pin-confirm-boxes');
+
+  const clearErr = () => {
+    errEl.classList.add('hidden');
+    pinBoxesEl.classList.remove('error');
+    if (confirmBoxesEl) confirmBoxesEl.classList.remove('error');
+  };
+
+  let pinBoxes;
+  let confirmBoxes = null;
+
+  const updateSubmitState = () => {
+    const p1 = pinBoxes ? pinBoxes.getValue() : '';
+    const p2 = confirmBoxes ? confirmBoxes.getValue() : '';
+    submitBtn.disabled = pinEnabled ? p1.length < 4 : p1.length < 4 || p2.length < 4;
+  };
+
+  if (confirmBoxesEl) {
+    confirmBoxes = wirePinBoxes(confirmBoxesEl, {
+      onChange: () => {
+        clearErr();
+        updateSubmitState();
+      },
+    });
+  }
+
+  pinBoxes = wirePinBoxes(pinBoxesEl, {
+    onChange: () => {
+      clearErr();
+      updateSubmitState();
+    },
+    onComplete: () => {
+      if (confirmBoxes) {
+        confirmBoxes.focus(0);
+      }
+    },
   });
+
+  eyeBtn.onclick = () => {
+    const masked = pinBoxesEl.querySelector('.pin-box')?.type === 'password';
+    pinBoxes.setMasked(!masked);
+    if (confirmBoxes) confirmBoxes.setMasked(!masked);
+    eyeBtn.innerHTML = `${!masked ? eyeIcons.eye : eyeIcons.eyeOff}<span>${!masked ? 'Show PIN' : 'Hide PIN'}</span>`;
+    eyeBtn.title = !masked ? 'Show PIN' : 'Hide PIN';
+  };
 
   document.getElementById('m-close').onclick = closeModal;
   document.getElementById('m-cancel').onclick = closeModal;
+  pinBoxes.focus(0);
 
   document.getElementById('pin-setup-form').onsubmit = async (e) => {
     e.preventDefault();
-    const pin = document.getElementById('ps-pin').value.trim();
-    if (pin.length < 4) {
-      toast('PIN must be at least 4 digits', 'error');
+    const pin = pinBoxes.getValue();
+    if (!/^\d{4}$/.test(pin)) {
+      errEl.textContent = 'PIN must be exactly 4 digits.';
+      errEl.classList.remove('hidden');
+      pinBoxesEl.classList.add('error');
+      pinBoxes.focus(0);
       return;
     }
-    if (!pinEnabled) {
-      const confirmPin = document.getElementById('ps-pin-confirm').value.trim();
+    if (confirmBoxes) {
+      const confirmPin = confirmBoxes.getValue();
       if (pin !== confirmPin) {
-        toast('PINs do not match', 'error');
+        errEl.textContent = 'PINs do not match.';
+        errEl.classList.remove('hidden');
+        confirmBoxesEl.classList.add('error');
+        confirmBoxes.clear();
+        confirmBoxes.focus(0);
+        updateSubmitState();
         return;
       }
     }
@@ -1486,7 +1711,12 @@ export function openPinSetupModal(refresh, pinEnabled) {
       closeModal();
       await refresh();
     } catch (err) {
-      toast(String(err), 'error');
+      errEl.textContent = 'Incorrect PIN.';
+      errEl.classList.remove('hidden');
+      pinBoxesEl.classList.add('error');
+      pinBoxes.clear();
+      pinBoxes.focus(0);
+      updateSubmitState();
     }
   };
 }

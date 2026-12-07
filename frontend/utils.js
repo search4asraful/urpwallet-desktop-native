@@ -57,6 +57,37 @@ export function currencySymbol(code) {
   return found ? found.symbol : (code || '৳');
 }
 
+const DEFAULT_USD_RATES = {
+  USD: 1.0,
+  EUR: 1.08,
+  GBP: 1.3,
+  CAD: 0.72,
+  AUD: 0.66,
+  JPY: 0.0066,
+  BDT: 0.0083,
+  INR: 0.012,
+  CHF: 1.15,
+  CNY: 0.14,
+};
+
+function rateToUsd(code, rates) {
+  const c = (code || 'USD').toUpperCase();
+  if (c === 'USD') return 1.0;
+  const r = rates && Number(rates[c]);
+  if (r && r > 0) return 1.0 / r;
+  return DEFAULT_USD_RATES[c] || 1.0;
+}
+
+export function convertCurrency(amount, fromCurrency, toCurrency, rates = null) {
+  const val = Number(amount) || 0;
+  const from = (fromCurrency || 'BDT').toUpperCase();
+  const to = (toCurrency || 'BDT').toUpperCase();
+  if (from === to) return val;
+  const inUsd = val * rateToUsd(from, rates);
+  const converted = inUsd / rateToUsd(to, rates);
+  return Math.round(converted * 100) / 100;
+}
+
 export function formatMoney(amount, currency = 'BDT', privacyMode = false) {
   if (privacyMode) return `${currencySymbol(currency)}••••••`;
   const val = Number(amount) || 0;
@@ -90,6 +121,18 @@ export function todayIso() {
 export function nowTimeHm() {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function formatTime12h(timeStr) {
+  if (!timeStr) return '—';
+  const m = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!m) return String(timeStr);
+  const hours = Number(m[1]);
+  const minutes = Number(m[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return String(timeStr);
+  const period = hours >= 12 ? 'PM' : 'AM';
+  const h12 = hours % 12 || 12;
+  return `${h12}:${String(minutes).padStart(2, '0')} ${period}`;
 }
 
 /**
@@ -202,4 +245,99 @@ export function toast(message, type = 'info') {
     el.style.transition = 'opacity 0.25s ease';
     setTimeout(() => el.remove(), 260);
   }, 3600);
+}
+
+export function renderPinBoxesHtml(id, autofocus = false) {
+  return `<div id="${id}" class="pin-boxes">
+    ${[0, 1, 2, 3]
+      .map(
+        (i) =>
+          `<input type="password" inputmode="numeric" maxlength="1" class="pin-box" placeholder="•" autocomplete="off" ${autofocus && i === 0 ? 'autofocus' : ''} aria-label="PIN digit ${i + 1}" />`
+      )
+      .join('')}
+  </div>`;
+}
+
+export function wirePinBoxes(containerEl, { onComplete = null, onChange = null, eyeBtn = null, eyeIcons = null } = {}) {
+  const boxes = Array.from(containerEl.querySelectorAll('.pin-box'));
+  const getValue = () => boxes.map((b) => b.value).join('');
+  const focus = (idx = 0) => boxes[idx]?.focus();
+  const clear = () => {
+    boxes.forEach((b) => {
+      b.value = '';
+    });
+    if (onChange) onChange('');
+  };
+  const setMasked = (masked) => {
+    boxes.forEach((b) => {
+      b.type = masked ? 'password' : 'text';
+    });
+    if (eyeBtn && eyeIcons) {
+      const label = eyeBtn.dataset.label !== 'none' ? `<span>${masked ? 'Show PIN' : 'Hide PIN'}</span>` : '';
+      eyeBtn.innerHTML = `${masked ? eyeIcons.eye : eyeIcons.eyeOff}${label}`;
+      eyeBtn.title = masked ? 'Show PIN' : 'Hide PIN';
+    }
+  };
+
+  boxes.forEach((box, idx) => {
+    box.addEventListener('input', () => {
+      const digit = box.value.replace(/\D/g, '').slice(-1);
+      box.value = digit;
+      const val = getValue();
+      if (onChange) onChange(val);
+      if (digit && idx < boxes.length - 1) {
+        boxes[idx + 1].focus();
+      } else if (digit && idx === boxes.length - 1 && val.length === boxes.length && onComplete) {
+        onComplete(val);
+      }
+    });
+
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Backspace') {
+        if (!box.value && idx > 0) {
+          boxes[idx - 1].value = '';
+          boxes[idx - 1].focus();
+          if (onChange) onChange(getValue());
+          e.preventDefault();
+        }
+      } else if (e.key === 'ArrowLeft' && idx > 0) {
+        boxes[idx - 1].focus();
+        e.preventDefault();
+      } else if (e.key === 'ArrowRight' && idx < boxes.length - 1) {
+        boxes[idx + 1].focus();
+        e.preventDefault();
+      } else if (e.key === 'Enter' && getValue().length === boxes.length && onComplete) {
+        onComplete(getValue());
+      }
+    });
+
+    box.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const pasted = (e.clipboardData?.getData('text') || '').replace(/\D/g, '').slice(0, boxes.length);
+      if (!pasted) return;
+      boxes.forEach((b, i) => {
+        b.value = pasted[i] || '';
+      });
+      const val = getValue();
+      if (onChange) onChange(val);
+      const nextIdx = Math.min(pasted.length, boxes.length - 1);
+      boxes[nextIdx].focus();
+      if (pasted.length === boxes.length && onComplete) {
+        onComplete(val);
+      }
+    });
+
+    box.addEventListener('focus', () => box.select());
+  });
+
+  if (eyeBtn) {
+    eyeBtn.onclick = () => {
+      const currentlyMasked = boxes[0]?.type === 'password';
+      setMasked(!currentlyMasked);
+      const firstEmpty = boxes.findIndex((b) => !b.value);
+      focus(firstEmpty === -1 ? boxes.length - 1 : firstEmpty);
+    };
+  }
+
+  return { getValue, clear, focus, setMasked };
 }

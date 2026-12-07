@@ -70,6 +70,18 @@ pub fn calculate_safe_to_spend(
     budgets: &[BudgetWithProgress],
     current_date: NaiveDate,
 ) -> SafeToSpendResult {
+    let default_curr = budgets
+        .first()
+        .map(|b| b.budget.currency.as_str())
+        .unwrap_or("USD");
+    calculate_safe_to_spend_in_currency(budgets, current_date, default_curr)
+}
+
+pub fn calculate_safe_to_spend_in_currency(
+    budgets: &[BudgetWithProgress],
+    current_date: NaiveDate,
+    base_currency: &str,
+) -> SafeToSpendResult {
     let total_days = days_in_month(current_date);
     let days_left = days_remaining_in_month(current_date);
 
@@ -78,7 +90,10 @@ pub fn calculate_safe_to_spend(
     let mut pacing_list = Vec::new();
 
     for b in budgets {
-        total_budgeted += b.budget.amount;
+        let converted_amount =
+            crate::logic::currency::convert_currency(b.budget.amount, &b.budget.currency, base_currency);
+
+        total_budgeted += converted_amount;
         total_spent += b.spent;
 
         let remaining = b.budget.amount - b.spent;
