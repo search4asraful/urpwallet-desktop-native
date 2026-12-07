@@ -188,20 +188,26 @@ export function renderSmoothBalanceChart(trends = [], currency = 'BDT', privacy 
     <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;overflow:visible;">
       <defs>
         <linearGradient id="smoothAreaGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.22" />
+          <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.26" />
           <stop offset="100%" stop-color="var(--primary)" stop-opacity="0.0" />
         </linearGradient>
       </defs>
       ${gridLines.join('')}
       <path d="${areaD}" fill="url(#smoothAreaGrad)" />
-      <path d="${d}" fill="none" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round" />
+      <path d="${d}" fill="none" stroke="var(--primary)" stroke-width="2.75" stroke-linecap="round" />
       <line x1="${last.x.toFixed(1)}" y1="${padT}" x2="${last.x.toFixed(1)}" y2="${padT + plotH}" stroke="var(--border-strong)" stroke-dasharray="3 3" />
       ${pts
         .map(
           (p) => `<text x="${p.x.toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="var(--text-muted)" font-size="11">${esc(p.label)}</text>`
         )
         .join('')}
-      <circle cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="5" fill="var(--bg-surface)" stroke="var(--primary)" stroke-width="2.5" />
+      ${pts
+        .slice(0, -1)
+        .map(
+          (p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5" fill="var(--bg-surface)" stroke="var(--primary)" stroke-width="2" opacity="0.85"><title>${esc(p.label)}: ${esc(formatMoney(p.val, currency, privacy))}</title></circle>`
+        )
+        .join('')}
+      <circle cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="5.5" fill="var(--bg-surface)" stroke="var(--primary)" stroke-width="2.5"><title>${esc(last.label)}: ${esc(lastFormatted)}</title></circle>
       <g transform="translate(${Math.min(last.x - 45, w - 118)}, ${Math.max(last.y - 36, 4)})">
         <rect width="108" height="24" rx="8" fill="var(--bg-elevated)" stroke="var(--border-strong)" />
         <text x="54" y="16" text-anchor="middle" fill="var(--text-primary)" font-size="11" font-weight="700" class="tnum">${esc(lastFormatted)}</text>
@@ -210,7 +216,7 @@ export function renderSmoothBalanceChart(trends = [], currency = 'BDT', privacy 
   `;
 }
 
-export function renderSemiArcGauge(pct, mainLabel, subLabel) {
+export function renderSemiArcGauge(pct, mainLabel, subLabel, accentColor = 'var(--primary)') {
   const w = 240;
   const h = 132;
   const cx = 120;
@@ -223,10 +229,10 @@ export function renderSemiArcGauge(pct, mainLabel, subLabel) {
   return `
     <svg viewBox="0 0 ${w} ${h}" style="width:100%;max-width:240px;display:block;margin:0 auto;">
       <path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" stroke="var(--border-strong)" stroke-width="14" stroke-linecap="round" />
-      <path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" stroke="var(--primary)" stroke-width="14" stroke-linecap="round"
+      <path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" stroke="${accentColor}" stroke-width="14" stroke-linecap="round"
         stroke-dasharray="${fillLen.toFixed(1)} ${halfCirc.toFixed(1)}" />
       <text x="${cx}" y="${cy - 28}" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-weight="600">${esc(subLabel)}</text>
-      <text x="${cx}" y="${cy - 6}" text-anchor="middle" fill="var(--primary)" font-size="18" font-weight="700" class="tnum">${esc(mainLabel)}</text>
+      <text x="${cx}" y="${cy - 6}" text-anchor="middle" fill="${accentColor}" font-size="18" font-weight="700" class="tnum">${esc(mainLabel)}</text>
     </svg>
   `;
 }

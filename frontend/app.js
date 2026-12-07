@@ -242,15 +242,55 @@ async function init() {
   applySidebarState(isSidebarCollapsed());
   const sidebarToggleBtn = document.getElementById('btn-sidebar-toggle');
   if (sidebarToggleBtn) sidebarToggleBtn.onclick = toggleSidebar;
-  document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      const key = e.key.toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+
+      // Block all DevTools / Inspect / View Source shortcuts unconditionally
+      if (
+        e.key === 'F12' ||
+        (mod && e.shiftKey && (key === 'i' || key === 'j' || key === 'c' || key === 'k')) ||
+        (e.metaKey && e.altKey && (key === 'i' || key === 'j' || key === 'c' || key === 'u')) ||
+        (mod && !e.shiftKey && !e.altKey && key === 'u')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+
       const tag = document.activeElement?.tagName;
-      if (tag !== 'INPUT' && tag !== 'TEXTAREA' && !document.activeElement?.isContentEditable) {
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) {
+        return;
+      }
+
+      if (mod && !e.shiftKey && !e.altKey && key === 'b') {
         e.preventDefault();
         toggleSidebar();
+        return;
       }
-    }
-  });
+
+      const isLocked = !document.getElementById('pin-overlay')?.classList.contains('hidden');
+      const hasOpenModal = !document.getElementById('modal-backdrop')?.classList.contains('hidden');
+      if (isLocked || hasOpenModal || !ctx.state) return;
+
+      if (mod && !e.shiftKey && !e.altKey && key === 'n') {
+        e.preventDefault();
+        openTransactionModal(ctx.state, ctx.refresh, 'expense');
+      } else if (e.altKey && e.shiftKey && !mod && key === 'e') {
+        e.preventDefault();
+        openTransactionModal(ctx.state, ctx.refresh, 'expense');
+      } else if (e.altKey && e.shiftKey && !mod && key === 'i') {
+        e.preventDefault();
+        openTransactionModal(ctx.state, ctx.refresh, 'income');
+      } else if (e.altKey && e.shiftKey && !mod && key === 't') {
+        e.preventDefault();
+        openTransactionModal(ctx.state, ctx.refresh, 'transfer');
+      }
+    },
+    true
+  );
 
   // Native desktop behavior: disable browser context menu and accidental drag (except dashboard widgets)
   document.addEventListener('contextmenu', (e) => e.preventDefault());

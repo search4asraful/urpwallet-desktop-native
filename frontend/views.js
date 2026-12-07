@@ -115,9 +115,10 @@ export function renderDashboard(root, state, ctx) {
 
   if (activeAccounts.length === 0 && d.recent_transactions.length === 0) {
     root.innerHTML = `
-      <div class="card-hero" style="text-align:center;padding:48px 24px;max-width:560px;margin:40px auto;">
+      <div class="card-hero dash-empty-hero">
+        <div class="dash-empty-orb"></div>
         <h2 style="margin-bottom:8px;">Welcome to urpwallet</h2>
-        <p class="muted" style="margin-bottom:20px;">Your local-first personal finance ledger is ready. Create an account or load sample demo data to explore.</p>
+        <p class="muted" style="margin-bottom:22px;">Your local-first personal finance ledger is ready. Create an account or load sample demo data to explore.</p>
         <div style="display:flex;gap:10px;justify-content:center;">
           <button id="dash-add-acc" class="btn btn-primary">+ Create First Account</button>
           <button id="dash-load-demo" class="btn btn-ghost">Load Demo Data</button>
@@ -134,21 +135,38 @@ export function renderDashboard(root, state, ctx) {
   }
 
   const dateFmt = state.settings.date_format || 'YYYY-MM-DD';
-  const topAccounts = activeAccounts.slice(0, 2);
+  const topAccounts = activeAccounts.slice(0, 4);
   const stsPct = d.safe_to_spend.total_budgeted > 0
     ? Math.max(0, Math.min(100, (d.safe_to_spend.total_remaining / d.safe_to_spend.total_budgeted) * 100))
     : 100;
+  const stsColor = d.safe_to_spend.is_over_budget
+    ? 'var(--danger)'
+    : stsPct < 25
+      ? 'var(--warning)'
+      : 'var(--primary)';
 
-  const DASH_LAYOUT_KEY = 'urpwallet_dashboard_layout';
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const monthLabel = new Date().toLocaleString(undefined, { month: 'long', year: 'numeric' });
+  const netFlow = (d.cash_flow.income || 0) - (d.cash_flow.expense || 0);
+
+  const DASH_LAYOUT_KEY = 'urpwallet_dashboard_layout_v2';
+  const DASH_CHART_TAB_KEY = 'urpwallet_dashboard_chart_tab';
+  let chartTab = 'net';
+  try {
+    const savedTab = localStorage.getItem(DASH_CHART_TAB_KEY);
+    if (savedTab === 'net' || savedTab === 'monthly' || savedTab === 'weekly') chartTab = savedTab;
+  } catch {}
+
   const DEFAULT_LAYOUT = [
-    { id: 'net-worth', span: 4 },
-    { id: 'top-accounts', span: 4 },
-    { id: 'quick-actions', span: 4 },
+    { id: 'wealth-hero', span: 12 },
     { id: 'balance-chart', span: 8 },
     { id: 'safe-to-spend', span: 4 },
-    { id: 'recent-txs', span: 12 },
+    { id: 'accounts-strip', span: 6 },
+    { id: 'top-spending', span: 6 },
     { id: 'upcoming-bills', span: 6 },
     { id: 'budget-pacing', span: 6 },
+    { id: 'recent-txs', span: 12 },
   ];
   const SPAN_STEPS = [4, 6, 8, 12];
   const SPAN_LABELS = { 4: '1/3', 6: '1/2', 8: '2/3', 12: 'Full' };
@@ -202,76 +220,88 @@ export function renderDashboard(root, state, ctx) {
     `;
   };
 
+  const renderChartBody = (tab) => {
+    if (tab === 'monthly') return renderDualBarChart(d.monthly_trends, 'month_name', baseCurr, privacy);
+    if (tab === 'weekly') return renderDualBarChart(d.weekly_flow, 'label', baseCurr, privacy);
+    return renderSmoothBalanceChart(d.monthly_trends, baseCurr, privacy);
+  };
+
+  const topCategories = (d.category_breakdown || []).slice(0, 4);
+  const totalCatSpend = (d.category_breakdown || []).reduce((acc, c) => acc + (c.total || 0), 0);
+
   const widgetContent = {
-    'net-worth': `
-      <div class="kpi-mini-card dash-card-fill" id="qa-accounts">
-        ${widgetControls('net-worth', true)}
-        <div class="kpi-mini-icon">${icon('accounts')}</div>
-        <div style="min-width:0;flex:1;">
-          <div class="row-sub">Total Net Worth</div>
-          <div class="stat-amount tnum maskable" style="font-size:21px;">${esc(formatMoney(d.net_worth.net_worth, baseCurr, privacy))}</div>
-          <div class="row-sub" style="font-size:11px;">
-            Assets: <span class="maskable" style="color:var(--primary);">${esc(formatMoney(d.net_worth.total_assets, baseCurr, privacy))}</span>
+    'wealth-hero': `
+      <div class="dash-hero-card dash-card-fill">
+        <div class="dash-hero-glow"></div>
+        ${widgetControls('wealth-hero', true)}
+        <div class="dash-hero-top">
+          <div>
+            <div class="dash-hero-eyebrow">
+              <span>${greeting}</span>
+              <span class="dash-dot-sep"></span>
+              <span>${esc(monthLabel)}</span>
+            </div>
+            <div class="dash-hero-balance-row" id="qa-accounts" title="View all accounts">
+              <div class="dash-hero-value tnum maskable">${esc(formatMoney(d.net_worth.net_worth, baseCurr, privacy))}</div>
+              <span class="badge ${d.cash_flow.savings_rate >= 0 ? 'badge-primary' : 'badge-danger'}">
+                ${d.cash_flow.savings_rate}% savings rate
+              </span>
+            </div>
+            <div class="dash-hero-sub">
+              <span>Net Worth</span>
+              <span class="dash-dot-sep"></span>
+              <span>Assets <strong class="tnum maskable" style="color:var(--primary);">${esc(formatMoney(d.net_worth.total_assets, baseCurr, privacy))}</strong></span>
+              <span class="dash-dot-sep"></span>
+              <span>Liabilities <strong class="tnum maskable" style="color:var(--danger);">${esc(formatMoney(d.net_worth.total_liabilities || 0, baseCurr, privacy))}</strong></span>
+            </div>
           </div>
         </div>
-      </div>
-    `,
-    'top-accounts': `
-      <div class="card dash-card-fill" style="padding:12px 14px;display:flex;flex-direction:column;justify-content:center;gap:8px;position:relative;">
-        ${widgetControls('top-accounts', true)}
-        ${
-          topAccounts.length
-            ? topAccounts
-                .map(
-                  (a) => `
-                  <div class="dash-acc-mini dash-acc-jump" data-id="${esc(a.id)}">
-                    <div class="kpi-mini-icon" style="width:32px;height:32px;border-radius:9px;background:${esc(a.color)}1f;color:${esc(a.color)};">${icon(a.account_type)}</div>
-                    <div style="min-width:0;flex:1;">
-                      <div class="row-sub" style="font-size:11px;">${esc(a.name)}</div>
-                      <div class="stat-amount tnum maskable" style="font-size:15.5px;">${esc(formatMoney(a.balance, a.currency, privacy))}</div>
-                    </div>
-                  </div>
-                `
-                )
-                .join('')
-            : '<div class="muted" style="font-size:12px;">No active accounts</div>'
-        }
-      </div>
-    `,
-    'quick-actions': `
-      <div class="card dash-card-fill" style="padding:14px;display:flex;flex-direction:column;justify-content:center;">
-        <div class="card-header" style="margin-bottom:10px;">
-          <span class="card-title" style="font-size:13px;">Quick Actions</span>
-          ${widgetControls('quick-actions')}
-        </div>
-        <div class="bento-grid grid-2" style="gap:8px;">
-          <button id="qa-exp" class="btn btn-danger-soft btn-sm">+ Expense</button>
-          <button id="qa-inc" class="btn btn-primary-soft btn-sm">+ Income</button>
-          <button id="qa-trf" class="btn btn-info-soft btn-sm">⇄ Transfer</button>
-          <button id="qa-bills" class="btn btn-warning-soft btn-sm">↻ Bills (${activeBills.length})</button>
+        <div class="dash-flow-pills">
+          <div class="dash-flow-pill is-income">
+            <div class="dash-flow-icon">${icon('arrowDownLeft')}</div>
+            <div class="dash-flow-meta">
+              <span class="dash-flow-label">Earned</span>
+              <span class="dash-flow-amount tnum maskable">${esc(formatMoney(d.cash_flow.income, baseCurr, privacy))}</span>
+            </div>
+          </div>
+          <div class="dash-flow-pill is-expense">
+            <div class="dash-flow-icon">${icon('arrowUpRight')}</div>
+            <div class="dash-flow-meta">
+              <span class="dash-flow-label">Spent</span>
+              <span class="dash-flow-amount tnum maskable">${esc(formatMoney(d.cash_flow.expense, baseCurr, privacy))}</span>
+            </div>
+          </div>
+          <div class="dash-flow-pill ${netFlow >= 0 ? 'is-net-pos' : 'is-net-neg'}">
+            <div class="dash-flow-icon">${icon('reports')}</div>
+            <div class="dash-flow-meta">
+              <span class="dash-flow-label">Net Flow</span>
+              <span class="dash-flow-amount tnum maskable">${netFlow >= 0 ? '+' : ''}${esc(formatMoney(netFlow, baseCurr, privacy))}</span>
+            </div>
+          </div>
         </div>
       </div>
     `,
     'balance-chart': `
       <div class="card dash-card-fill">
-        <div class="card-header" style="margin-bottom:8px;">
+        <div class="card-header" style="margin-bottom:10px;flex-wrap:wrap;gap:8px;">
           <div>
-            <div class="card-title" style="font-size:16px;">Account Balance & Net Flow</div>
-            <div class="row-sub">
-              Earned <strong class="tnum maskable" style="color:var(--primary);">${esc(formatMoney(d.cash_flow.income, baseCurr, privacy))}</strong>
-              • Spent <strong class="tnum maskable" style="color:var(--danger);">${esc(formatMoney(d.cash_flow.expense, baseCurr, privacy))}</strong>
-            </div>
+            <div class="card-title" style="font-size:15.5px;">Cash Flow Pulse</div>
+            <div class="row-sub">Interactive trend &amp; period comparison</div>
           </div>
           <div class="dash-header-right">
+            <div class="dash-seg-tabs" role="tablist">
+              <button type="button" class="dash-chart-tab ${chartTab === 'net' ? 'active' : ''}" data-tab="net">Net Trend</button>
+              <button type="button" class="dash-chart-tab ${chartTab === 'monthly' ? 'active' : ''}" data-tab="monthly">Monthly</button>
+              <button type="button" class="dash-chart-tab ${chartTab === 'weekly' ? 'active' : ''}" data-tab="weekly">Weekly</button>
+            </div>
             ${widgetControls('balance-chart')}
-            <span class="badge badge-primary">Savings Rate: ${d.cash_flow.savings_rate}%</span>
           </div>
         </div>
-        ${renderSmoothBalanceChart(d.monthly_trends, baseCurr, privacy)}
+        <div id="dash-chart-body">${renderChartBody(chartTab)}</div>
       </div>
     `,
     'safe-to-spend': `
-      <div class="card dash-card-fill">
+      <div class="card dash-card-fill dash-sts-card">
         <div class="card-header" style="margin-bottom:6px;">
           <span class="card-title">Safe-to-Spend</span>
           <div class="dash-header-right">
@@ -279,88 +309,104 @@ export function renderDashboard(root, state, ctx) {
             <span class="badge ${d.safe_to_spend.is_over_budget ? 'badge-danger' : 'badge-primary'}">${d.safe_to_spend.days_left_in_month}d left</span>
           </div>
         </div>
-        ${renderSemiArcGauge(
-          stsPct,
-          `${formatMoney(d.safe_to_spend.daily_safe_to_spend, baseCurr, privacy)}/d`,
-          'Daily Allowance'
-        )}
-        <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-top:8px;padding-top:10px;border-top:1px solid var(--border);">
-          <span class="muted">Remaining: <strong class="tnum maskable" style="color:var(--text-primary);">${esc(formatMoney(d.safe_to_spend.total_remaining, baseCurr, privacy))}</strong></span>
-          <span class="muted">Budget: <strong class="tnum maskable" style="color:var(--text-primary);">${esc(formatMoney(d.safe_to_spend.total_budgeted, baseCurr, privacy))}</strong></span>
+        <div style="flex:1;display:flex;align-items:center;justify-content:center;">
+          ${renderSemiArcGauge(
+            stsPct,
+            `${formatMoney(d.safe_to_spend.daily_safe_to_spend, baseCurr, privacy)}/d`,
+            'Daily Allowance',
+            stsColor
+          )}
+        </div>
+        <div class="dash-sts-footer">
+          <div>
+            <div class="muted" style="font-size:11px;">Remaining</div>
+            <div class="tnum maskable" style="font-weight:700;font-size:13px;">${esc(formatMoney(d.safe_to_spend.total_remaining, baseCurr, privacy))}</div>
+          </div>
+          <div style="text-align:right;">
+            <div class="muted" style="font-size:11px;">Total Budget</div>
+            <div class="tnum maskable" style="font-weight:700;font-size:13px;">${esc(formatMoney(d.safe_to_spend.total_budgeted, baseCurr, privacy))}</div>
+          </div>
         </div>
       </div>
     `,
-    'recent-txs': `
+    'accounts-strip': `
       <div class="card dash-card-fill">
         <div class="card-header">
-          <span class="card-title" style="font-size:15.5px;">Recent Transactions</span>
+          <span class="card-title">Accounts</span>
           <div class="dash-header-right">
-            ${widgetControls('recent-txs')}
-            <button class="btn btn-ghost btn-sm" id="dash-view-txs">See all</button>
+            ${widgetControls('accounts-strip')}
+            <button class="btn btn-ghost btn-sm" id="dash-view-accounts">All (${activeAccounts.length})</button>
           </div>
         </div>
         ${
-          d.recent_transactions.length
-            ? `<table class="tx-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Date</th>
-                    <th>Time</th>
-                    <th>Status</th>
-                    <th>Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${d.recent_transactions
-                    .slice(0, 6)
-                    .map((item) => {
-                      const tx = item.transaction;
-                      const isExp = tx.tx_type === 'expense';
-                      const isInc = tx.tx_type === 'income';
-                      const sign = isExp ? '- ' : isInc ? '+ ' : '⇄ ';
-                      const color = isExp ? 'var(--danger)' : isInc ? 'var(--primary)' : 'var(--info)';
-                      const title = tx.payee || item.category_name || (tx.tx_type === 'transfer' ? 'Account Transfer' : 'Transaction');
-                      const iconBg = item.category_color || (isExp ? '#F43F5E' : isInc ? '#14B8A6' : '#38BDF8');
-                      const txIconName = isExp ? 'arrowUpRight' : isInc ? 'arrowDownLeft' : 'arrowLeftRight';
-                      return `
-                        <tr class="tx-row" data-id="${esc(tx.id)}">
-                          <td>
-                            <div style="display:flex;align-items:center;gap:10px;">
-                              <div class="row-icon" style="width:32px;height:32px;border-radius:10px;background:${esc(iconBg)}1f;color:${esc(iconBg)};">
-                                ${icon(txIconName)}
-                              </div>
-                              <div>
-                                <div style="font-weight:600;">${esc(title)}</div>
-                                <div class="muted" style="font-size:11px;">${esc(item.account_name || '')}</div>
-                                ${tx.note ? `<div class="tx-row-note" title="${esc(tx.note)}">${esc(tx.note)}</div>` : ''}
-                              </div>
-                            </div>
-                          </td>
-                          <td class="tnum muted">${esc(formatDate(tx.date, dateFmt))}</td>
-                          <td class="tnum muted">${esc(formatTime12h(tx.time))}</td>
-                          <td>
-                            <span class="badge ${tx.status === 'cleared' ? 'badge-primary' : 'badge-warning'}">
-                              ${tx.status === 'cleared' ? 'Cleared' : 'Pending'}
-                            </span>
-                          </td>
-                          <td class="tnum maskable" style="text-align:right;font-weight:700;color:${color};">
-                            ${sign}${esc(formatMoney(tx.amount, tx.currency, privacy))}
-                          </td>
-                        </tr>
-                      `;
-                    })
-                    .join('')}
-                </tbody>
-              </table>`
-            : '<div class="muted">No transactions recorded yet.</div>'
+          topAccounts.length
+            ? `<div class="dash-accounts-grid">
+                ${topAccounts
+                  .map(
+                    (a) => `
+                    <div class="dash-acc-tile dash-acc-jump" data-id="${esc(a.id)}">
+                      <div class="dash-acc-tile-head">
+                        <div class="kpi-mini-icon" style="width:32px;height:32px;border-radius:10px;background:${esc(a.color)}1f;color:${esc(a.color)};">${icon(a.account_type)}</div>
+                        <span class="dash-acc-type">${esc(a.account_type.replace('_', ' '))}</span>
+                      </div>
+                      <div class="dash-acc-name">${esc(a.name)}</div>
+                      <div class="dash-acc-bal tnum maskable">${esc(formatMoney(a.balance, a.currency, privacy))}</div>
+                    </div>
+                  `
+                  )
+                  .join('')}
+              </div>`
+            : '<div class="muted" style="font-size:12.5px;">No active accounts</div>'
+        }
+      </div>
+    `,
+    'top-spending': `
+      <div class="card dash-card-fill">
+        <div class="card-header">
+          <div>
+            <span class="card-title">Top Spending</span>
+            <div class="row-sub">This month: <strong class="tnum maskable">${esc(formatMoney(totalCatSpend, baseCurr, privacy))}</strong></div>
+          </div>
+          <div class="dash-header-right">
+            ${widgetControls('top-spending')}
+            <button class="btn btn-ghost btn-sm" id="dash-view-reports">Reports</button>
+          </div>
+        </div>
+        ${
+          topCategories.length
+            ? `<div class="dash-cat-list">
+                ${topCategories
+                  .map((c) => {
+                    const pct = Math.min(100, Math.max(0, Math.round(c.percentage || 0)));
+                    const color = c.category_color || 'var(--primary)';
+                    return `
+                      <div class="dash-cat-row">
+                        <div class="dash-cat-top">
+                          <span class="dash-cat-name">
+                            <span class="dash-cat-dot" style="background:${esc(color)};"></span>
+                            ${esc(c.category_name)}
+                          </span>
+                          <span class="dash-cat-vals tnum maskable">
+                            <strong>${esc(formatMoney(c.total, baseCurr, privacy))}</strong>
+                            <span class="muted">(${pct}%)</span>
+                          </span>
+                        </div>
+                        <div class="progress-track" style="height:6px;">
+                          <div class="progress-fill" style="width:${pct}%;background:${esc(color)};"></div>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>`
+            : '<div class="muted" style="font-size:12.5px;">No expenses recorded this month</div>'
         }
       </div>
     `,
     'upcoming-bills': `
       <div class="card dash-card-fill">
         <div class="card-header">
-          <span class="card-title">Upcoming & Overdue Bills</span>
+          <span class="card-title">Upcoming &amp; Overdue Bills</span>
           <div class="dash-header-right">
             ${widgetControls('upcoming-bills')}
             <button class="btn btn-ghost btn-sm" id="dash-view-bills">View All</button>
@@ -428,6 +474,73 @@ export function renderDashboard(root, state, ctx) {
         </div>
       </div>
     `,
+    'recent-txs': `
+      <div class="card dash-card-fill">
+        <div class="card-header">
+          <span class="card-title" style="font-size:15.5px;">Recent Activity</span>
+          <div class="dash-header-right">
+            ${widgetControls('recent-txs')}
+            <button class="btn btn-ghost btn-sm" id="dash-view-txs">See all</button>
+          </div>
+        </div>
+        ${
+          d.recent_transactions.length
+            ? `<table class="tx-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Date</th>
+                    <th>Time</th>
+                    <th>Status</th>
+                    <th>Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${d.recent_transactions
+                    .slice(0, 6)
+                    .map((item) => {
+                      const tx = item.transaction;
+                      const isExp = tx.tx_type === 'expense';
+                      const isInc = tx.tx_type === 'income';
+                      const sign = isExp ? '- ' : isInc ? '+ ' : '⇄ ';
+                      const color = isExp ? 'var(--danger)' : isInc ? 'var(--primary)' : 'var(--info)';
+                      const title = tx.payee || item.category_name || (tx.tx_type === 'transfer' ? 'Account Transfer' : 'Transaction');
+                      const iconBg = item.category_color || (isExp ? '#F43F5E' : isInc ? '#14B8A6' : '#38BDF8');
+                      const txIconName = isExp ? 'arrowUpRight' : isInc ? 'arrowDownLeft' : 'arrowLeftRight';
+                      return `
+                        <tr class="tx-row" data-id="${esc(tx.id)}">
+                          <td>
+                            <div style="display:flex;align-items:center;gap:10px;">
+                              <div class="row-icon" style="width:32px;height:32px;border-radius:10px;background:${esc(iconBg)}1f;color:${esc(iconBg)};">
+                                ${icon(txIconName)}
+                              </div>
+                              <div>
+                                <div style="font-weight:600;">${esc(title)}</div>
+                                <div class="muted" style="font-size:11px;">${esc(item.account_name || '')}${item.category_name ? ` • ${esc(item.category_name)}` : ''}</div>
+                                ${tx.note ? `<div class="tx-row-note" title="${esc(tx.note)}">${esc(tx.note)}</div>` : ''}
+                              </div>
+                            </div>
+                          </td>
+                          <td class="tnum muted">${esc(formatDate(tx.date, dateFmt))}</td>
+                          <td class="tnum muted">${esc(formatTime12h(tx.time))}</td>
+                          <td>
+                            <span class="badge ${tx.status === 'cleared' ? 'badge-primary' : 'badge-warning'}">
+                              ${tx.status === 'cleared' ? 'Cleared' : 'Pending'}
+                            </span>
+                          </td>
+                          <td class="tnum maskable" style="text-align:right;font-weight:700;color:${color};">
+                            ${sign}${esc(formatMoney(tx.amount, tx.currency, privacy))}
+                          </td>
+                        </tr>
+                      `;
+                    })
+                    .join('')}
+                </tbody>
+              </table>`
+            : '<div class="muted">No transactions recorded yet.</div>'
+        }
+      </div>
+    `,
   };
 
   root.innerHTML = `
@@ -442,8 +555,8 @@ export function renderDashboard(root, state, ctx) {
     <div id="dash-bento-grid" class="dash-bento-grid">
       ${layout
         .map(
-          (w) => `
-          <div class="dash-widget span-${w.span}" data-widget-id="${w.id}">
+          (w, idx) => `
+          <div class="dash-widget span-${w.span}" data-widget-id="${w.id}" style="--stagger:${idx};">
             ${widgetContent[w.id] || ''}
           </div>
         `
@@ -528,20 +641,32 @@ export function renderDashboard(root, state, ctx) {
     };
   }
 
-  document.getElementById('qa-accounts').onclick = () => ctx.navigate('accounts');
+  root.querySelectorAll('.dash-chart-tab').forEach((tabBtn) => {
+    tabBtn.onclick = () => {
+      const nextTab = tabBtn.dataset.tab;
+      if (!nextTab || nextTab === chartTab) return;
+      chartTab = nextTab;
+      try {
+        localStorage.setItem(DASH_CHART_TAB_KEY, nextTab);
+      } catch {}
+      root.querySelectorAll('.dash-chart-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === nextTab));
+      const body = document.getElementById('dash-chart-body');
+      if (body) body.innerHTML = renderChartBody(nextTab);
+    };
+  });
+
+  document.getElementById('qa-accounts')?.addEventListener('click', () => ctx.navigate('accounts'));
+  document.getElementById('dash-view-accounts')?.addEventListener('click', () => ctx.navigate('accounts'));
+  document.getElementById('dash-view-reports')?.addEventListener('click', () => ctx.navigate('reports'));
   document.querySelectorAll('.dash-acc-jump').forEach((el) => {
     el.onclick = () => {
       ctx.txFilter = { account_id: el.dataset.id, limit: 50, page: 0 };
       ctx.navigate('transactions');
     };
   });
-  document.getElementById('qa-exp').onclick = () => openTransactionModal(state, ctx.refresh, 'expense');
-  document.getElementById('qa-inc').onclick = () => openTransactionModal(state, ctx.refresh, 'income');
-  document.getElementById('qa-trf').onclick = () => openTransactionModal(state, ctx.refresh, 'transfer');
-  document.getElementById('qa-bills').onclick = () => ctx.navigate('plan', { planTab: 'bills' });
-  document.getElementById('dash-view-bills').onclick = () => ctx.navigate('plan', { planTab: 'bills' });
-  document.getElementById('dash-view-budgets').onclick = () => ctx.navigate('plan', { planTab: 'budgets' });
-  document.getElementById('dash-view-txs').onclick = () => ctx.navigate('transactions');
+  document.getElementById('dash-view-bills')?.addEventListener('click', () => ctx.navigate('plan', { planTab: 'bills' }));
+  document.getElementById('dash-view-budgets')?.addEventListener('click', () => ctx.navigate('plan', { planTab: 'budgets' }));
+  document.getElementById('dash-view-txs')?.addEventListener('click', () => ctx.navigate('transactions'));
 
   document.querySelectorAll('.dash-pay-bill').forEach((btn) => {
     btn.onclick = (e) => {

@@ -18,7 +18,8 @@
         "minHeight": 640,
         "resizable": true,
         "fullscreen": false,
-        "visible": true
+        "visible": true,
+        "devtools": false
       }
     ],
     "security": {

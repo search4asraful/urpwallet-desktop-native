@@ -12,12 +12,34 @@ use urpwallet::commands::{self, AppState};
 use urpwallet::cron::{self, CronStatus, UpdateInfo};
 use urpwallet::db::Database;
 use urpwallet::logic::currency;
+use urpwallet::single_instance::{self, AcquireResult};
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
 
 fn main() {
+    let start_minimized = std::env::args().any(|a| a == "--minimized" || a == "--background");
+
+    let instance_guard = match single_instance::acquire(
+        &single_instance::default_port_file(),
+        !start_minimized,
+    ) {
+        Ok(AcquireResult::SecondaryNotified) => return,
+        Ok(AcquireResult::Primary(guard)) => Some(guard),
+        Err(err) => {
+            eprintln!("Warning: single-instance lock failed: {err}");
+            None
+        }
+    };
+
     let db = Database::open_default().expect("Failed to initialize urpwallet SQLite database");
     currency::load_cached_exchange_rates();
 
-    let start_minimized = std::env::args().any(|a| a == "--minimized" || a == "--background");
     let cron_status = Arc::new(Mutex::new(CronStatus::default()));
     let update_info = Arc::new(Mutex::new(UpdateInfo {
         current_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -42,6 +64,15 @@ fn main() {
             update_info,
         })
         .setup(move |app| {
+            // 0. Start single-instance wakeup listener
+            if let Some(mut guard) = instance_guard {
+                let app_handle_instance = app.handle().clone();
+                guard.start_listener(move || {
+                    show_main_window(&app_handle_instance);
+                });
+                app.manage(guard);
+            }
+
             // 1. Hide window if launched with --minimized (autostart background mode)
             if start_minimized
                 && let Some(win) = app.get_webview_window("main")
@@ -71,11 +102,7 @@ fn main() {
                 .menu(&menu)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "open" => {
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.unminimize();
-                            let _ = win.set_focus();
-                        }
+                        show_main_window(app);
                     }
                     "sync" => {
                         let app_c = app_handle_menu.clone();
@@ -102,12 +129,7 @@ fn main() {
                         ..
                     } = event
                     {
-                        let app = tray.app_handle();
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.unminimize();
-                            let _ = win.set_focus();
-                        }
+                        show_main_window(tray.app_handle());
                     }
                 })
                 .build(app)?;
