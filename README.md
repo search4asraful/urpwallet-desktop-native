@@ -124,6 +124,26 @@ The compiled release executable will be available at `./target/release/urpwallet
 - **Manual Exports**: Full ledger state exports (JSON) and transaction history exports (CSV) can be generated on demand under **Settings > Export / Import Data**.
 - **Google Drive Sync**: Authenticate securely using Google OAuth2 to enable automated, differential ledger backups with configurable backup frequencies and retention limits.
 
+### Google Drive Connection & Cross-Device Sync Guide (Desktop + Android)
+
+Both the desktop and Android versions of **urpwallet** store compatible JSON snapshots in the `urpwallet_backups` folder on your Google Drive using the `https://www.googleapis.com/auth/drive.file` scope.
+
+Because `drive.file` only grants access to files created by the **same Google Cloud Project**, follow these steps so Desktop and Android see and sync the same Drive files:
+
+1. **Use One Google Cloud Project**: Open [Google Cloud Console](https://console.cloud.google.com/) and create or select the **same project** you use for the Android app.
+2. **Enable Google Drive API**: Enable the **Google Drive API** in that project.
+3. **Configure OAuth Consent Screen**: Under **Audience**, add your Google email as a **Test User** (required while the app is in Testing mode).
+4. **Create a Desktop OAuth 2.0 Client ID**:
+   - Go to **APIs & Services > Credentials > Create Credentials > OAuth client ID**.
+   - Choose **Desktop app** (in addition to your **Android** OAuth client ID in the same project).
+   - Loopback redirect `http://127.0.0.1:9008` is handled automatically by the desktop app.
+5. **Connect in Desktop**:
+   - Open **Settings > Google Drive Sync** (or the **Cloud Sync** status pill in the sidebar).
+   - Paste your Desktop **OAuth Client ID** and **OAuth Client Secret**, then click **Connect Google Drive**.
+   - On the Google warning *"Google hasn't verified this app"*, click **Advanced → Go to urpwallet (unsafe)**, and check the **Google Drive file access** permission box.
+6. **Sync Between Devices**:
+   - Both apps read and write `urpwallet_backup_*.json` files inside `urpwallet_backups` and can restore each other's backups directly from the Remote Backups list.
+
 ---
 
 ## Tech Stack

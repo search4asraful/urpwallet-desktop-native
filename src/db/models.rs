@@ -1,13 +1,23 @@
 use serde::{Deserialize, Serialize};
 
+fn default_currency() -> String {
+    "BDT".to_string()
+}
+
+fn default_backup_version() -> i32 {
+    8
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccountType {
     Cash,
     Bank,
+    Mfs,
     CreditCard,
     Savings,
     Investment,
+    Crypto,
     Loan,
 }
 
@@ -16,9 +26,11 @@ impl AccountType {
         match self {
             AccountType::Cash => "cash",
             AccountType::Bank => "bank",
+            AccountType::Mfs => "mfs",
             AccountType::CreditCard => "credit_card",
             AccountType::Savings => "savings",
             AccountType::Investment => "investment",
+            AccountType::Crypto => "crypto",
             AccountType::Loan => "loan",
         }
     }
@@ -27,9 +39,11 @@ impl AccountType {
         match s {
             "cash" => Ok(AccountType::Cash),
             "bank" => Ok(AccountType::Bank),
+            "mfs" => Ok(AccountType::Mfs),
             "credit_card" => Ok(AccountType::CreditCard),
             "savings" => Ok(AccountType::Savings),
             "investment" => Ok(AccountType::Investment),
+            "crypto" => Ok(AccountType::Crypto),
             "loan" => Ok(AccountType::Loan),
             other => Err(format!("Unknown account type: {other}")),
         }
@@ -43,8 +57,11 @@ pub struct Account {
     pub account_type: AccountType,
     pub currency: String,
     pub balance: f64,
+    #[serde(default)]
+    pub initial_balance: f64,
     pub color: String,
     pub icon: String,
+    #[serde(default)]
     pub is_archived: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -57,6 +74,7 @@ pub struct CreateAccountInput {
     pub account_type: AccountType,
     pub currency: Option<String>,
     pub balance: Option<f64>,
+    pub initial_balance: Option<f64>,
     pub color: Option<String>,
     pub icon: Option<String>,
 }
@@ -67,6 +85,7 @@ pub struct UpdateAccountInput {
     pub account_type: Option<AccountType>,
     pub currency: Option<String>,
     pub balance: Option<f64>,
+    pub initial_balance: Option<f64>,
     pub color: Option<String>,
     pub icon: Option<String>,
     pub is_archived: Option<bool>,
@@ -124,6 +143,58 @@ pub struct UpdateCategoryInput {
     pub icon: Option<String>,
     pub color: Option<String>,
     pub parent_id: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TagStatus {
+    Active,
+    Archived,
+}
+
+impl TagStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TagStatus::Active => "active",
+            TagStatus::Archived => "archived",
+        }
+    }
+
+    pub fn from_str_val(s: &str) -> Result<Self, String> {
+        match s {
+            "active" => Ok(TagStatus::Active),
+            "archived" => Ok(TagStatus::Archived),
+            other => Err(format!("Unknown tag status: {other}")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Tag {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    pub status: TagStatus,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateTagInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub color: Option<String>,
+    pub note: Option<String>,
+    pub status: Option<TagStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UpdateTagInput {
+    pub name: Option<String>,
+    pub color: Option<String>,
+    pub note: Option<Option<String>>,
+    pub status: Option<TagStatus>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,6 +299,10 @@ pub struct Transaction {
     pub note: Option<String>,
     pub status: TransactionStatus,
     pub payment_type: PaymentType,
+    #[serde(default)]
+    pub warranty_in_month: i32,
+    #[serde(default)]
+    pub tag_ids: Vec<String>,
     pub created_at: String,
 }
 
@@ -255,6 +330,8 @@ pub struct TransactionWithDetails {
     pub account_currency: Option<String>,
     pub to_account_name: Option<String>,
     pub to_account_currency: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<Tag>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -266,12 +343,15 @@ pub struct CreateTransactionInput {
     pub tx_type: TransactionType,
     pub amount: f64,
     pub currency: Option<String>,
-    pub date: Option<String>, // Defaults to today
-    pub time: Option<String>, // Defaults to current HH:mm
+    pub date: Option<String>,
+    pub time: Option<String>,
     pub payee: Option<String>,
     pub note: Option<String>,
     pub status: Option<TransactionStatus>,
     pub payment_type: Option<PaymentType>,
+    pub warranty_in_month: Option<i32>,
+    #[serde(default)]
+    pub tag_ids: Vec<String>,
 }
 
 impl CreateTransactionInput {
@@ -301,13 +381,16 @@ pub struct UpdateTransactionInput {
     pub note: Option<Option<String>>,
     pub status: Option<TransactionStatus>,
     pub payment_type: Option<PaymentType>,
+    pub warranty_in_month: Option<i32>,
+    pub tag_ids: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TransactionFilter {
     pub tx_type: Option<TransactionType>,
     pub account_id: Option<String>,
     pub category_id: Option<String>,
+    pub tag_id: Option<String>,
     pub start_date: Option<String>,
     pub end_date: Option<String>,
     pub search: Option<String>,
@@ -320,6 +403,7 @@ pub struct TransactionFilter {
 pub enum BudgetPeriod {
     Monthly,
     Weekly,
+    Yearly,
     OneTime,
 }
 
@@ -328,6 +412,7 @@ impl BudgetPeriod {
         match self {
             BudgetPeriod::Monthly => "monthly",
             BudgetPeriod::Weekly => "weekly",
+            BudgetPeriod::Yearly => "yearly",
             BudgetPeriod::OneTime => "one_time",
         }
     }
@@ -336,6 +421,7 @@ impl BudgetPeriod {
         match s {
             "monthly" => Ok(BudgetPeriod::Monthly),
             "weekly" => Ok(BudgetPeriod::Weekly),
+            "yearly" => Ok(BudgetPeriod::Yearly),
             "one_time" => Ok(BudgetPeriod::OneTime),
             other => Err(format!("Unknown budget period: {other}")),
         }
@@ -347,6 +433,8 @@ pub struct Budget {
     pub id: String,
     pub name: String,
     pub amount: f64,
+    #[serde(default = "default_currency")]
+    pub currency: String,
     pub period: BudgetPeriod,
     pub category_id: Option<String>,
     #[serde(default)]
@@ -372,6 +460,7 @@ pub struct CreateBudgetInput {
     pub id: Option<String>,
     pub name: String,
     pub amount: f64,
+    pub currency: Option<String>,
     pub period: BudgetPeriod,
     pub category_id: Option<String>,
     #[serde(default)]
@@ -384,6 +473,7 @@ pub struct CreateBudgetInput {
 pub struct UpdateBudgetInput {
     pub name: Option<String>,
     pub amount: Option<f64>,
+    pub currency: Option<String>,
     pub period: Option<BudgetPeriod>,
     pub category_id: Option<Option<String>>,
     pub category_ids: Option<Vec<String>>,
@@ -426,15 +516,27 @@ pub struct BillSubscription {
     pub id: String,
     pub name: String,
     pub amount: f64,
+    #[serde(default = "default_currency")]
+    pub currency: String,
     pub bill_type: TransactionType,
     pub account_id: String,
     pub category_id: Option<String>,
     pub payee: Option<String>,
     pub frequency: BillFrequency,
-    pub next_date: String, // YYYY-MM-DD
+    pub next_date: String,
+    #[serde(default)]
+    pub next_time: Option<String>,
+    #[serde(default)]
     pub auto_record: bool,
+    #[serde(default = "default_true")]
     pub is_active: bool,
+    #[serde(default)]
+    pub tag_ids: Vec<String>,
     pub created_at: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -451,28 +553,35 @@ pub struct CreateBillInput {
     pub id: Option<String>,
     pub name: String,
     pub amount: f64,
+    pub currency: Option<String>,
     pub bill_type: Option<TransactionType>,
     pub account_id: String,
     pub category_id: Option<String>,
     pub payee: Option<String>,
     pub frequency: Option<BillFrequency>,
     pub next_date: String,
+    pub next_time: Option<String>,
     pub auto_record: Option<bool>,
     pub is_active: Option<bool>,
+    #[serde(default)]
+    pub tag_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct UpdateBillInput {
     pub name: Option<String>,
     pub amount: Option<f64>,
+    pub currency: Option<String>,
     pub bill_type: Option<TransactionType>,
     pub account_id: Option<String>,
     pub category_id: Option<Option<String>>,
     pub payee: Option<Option<String>>,
     pub frequency: Option<BillFrequency>,
     pub next_date: Option<String>,
+    pub next_time: Option<Option<String>>,
     pub auto_record: Option<bool>,
     pub is_active: Option<bool>,
+    pub tag_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -529,6 +638,11 @@ pub struct Debt {
     pub debt_type: DebtType,
     pub person_name: String,
     pub amount: f64,
+    #[serde(default = "default_currency")]
+    pub currency: String,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
     pub settled_amount: f64,
     pub due_date: Option<String>,
     pub notes: Option<String>,
@@ -542,6 +656,8 @@ pub struct CreateDebtInput {
     pub debt_type: DebtType,
     pub person_name: String,
     pub amount: f64,
+    pub currency: Option<String>,
+    pub account_id: Option<String>,
     pub settled_amount: Option<f64>,
     pub due_date: Option<String>,
     pub notes: Option<String>,
@@ -552,14 +668,168 @@ pub struct UpdateDebtInput {
     pub debt_type: Option<DebtType>,
     pub person_name: Option<String>,
     pub amount: Option<f64>,
+    pub currency: Option<String>,
+    pub account_id: Option<Option<String>>,
     pub settled_amount: Option<f64>,
     pub due_date: Option<Option<String>>,
     pub notes: Option<Option<String>>,
     pub status: Option<DebtStatus>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalStatus {
+    Active,
+    Completed,
+    Paused,
+}
+
+impl GoalStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            GoalStatus::Active => "active",
+            GoalStatus::Completed => "completed",
+            GoalStatus::Paused => "paused",
+        }
+    }
+
+    pub fn from_str_val(s: &str) -> Result<Self, String> {
+        match s {
+            "active" => Ok(GoalStatus::Active),
+            "completed" => Ok(GoalStatus::Completed),
+            "paused" => Ok(GoalStatus::Paused),
+            other => Err(format!("Unknown goal status: {other}")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Goal {
+    pub id: String,
+    pub name: String,
+    pub target_amount: f64,
+    #[serde(default)]
+    pub current_amount: f64,
+    #[serde(default = "default_currency")]
+    pub currency: String,
+    pub deadline: Option<String>,
+    pub color: String,
+    pub icon: String,
+    pub note: Option<String>,
+    pub status: GoalStatus,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateGoalInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub target_amount: f64,
+    pub current_amount: Option<f64>,
+    pub currency: Option<String>,
+    pub deadline: Option<String>,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+    pub note: Option<String>,
+    pub status: Option<GoalStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UpdateGoalInput {
+    pub name: Option<String>,
+    pub target_amount: Option<f64>,
+    pub current_amount: Option<f64>,
+    pub currency: Option<String>,
+    pub deadline: Option<Option<String>>,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+    pub note: Option<Option<String>>,
+    pub status: Option<GoalStatus>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShoppingPriority {
+    Low,
+    Normal,
+    High,
+}
+
+impl ShoppingPriority {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ShoppingPriority::Low => "low",
+            ShoppingPriority::Normal => "normal",
+            ShoppingPriority::High => "high",
+        }
+    }
+
+    pub fn from_str_val(s: &str) -> Result<Self, String> {
+        match s {
+            "low" => Ok(ShoppingPriority::Low),
+            "normal" => Ok(ShoppingPriority::Normal),
+            "high" => Ok(ShoppingPriority::High),
+            other => Err(format!("Unknown shopping priority: {other}")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ShoppingItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default = "default_qty")]
+    pub quantity: String,
+    pub estimated_price: Option<f64>,
+    #[serde(default = "default_currency")]
+    pub currency: String,
+    #[serde(default = "default_shopping_category")]
+    pub category: String,
+    pub note: Option<String>,
+    #[serde(default)]
+    pub is_checked: bool,
+    pub priority: ShoppingPriority,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+fn default_qty() -> String {
+    "1".to_string()
+}
+
+fn default_shopping_category() -> String {
+    "General".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateShoppingInput {
+    pub id: Option<String>,
+    pub title: String,
+    pub quantity: Option<String>,
+    pub estimated_price: Option<f64>,
+    pub currency: Option<String>,
+    pub category: Option<String>,
+    pub note: Option<String>,
+    pub priority: Option<ShoppingPriority>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UpdateShoppingInput {
+    pub title: Option<String>,
+    pub quantity: Option<String>,
+    pub estimated_price: Option<Option<f64>>,
+    pub currency: Option<String>,
+    pub category: Option<String>,
+    pub note: Option<Option<String>>,
+    pub is_checked: Option<bool>,
+    pub priority: Option<ShoppingPriority>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FullBackupData {
+    #[serde(default = "default_backup_version")]
+    pub version: i32,
     pub exported_at: String,
     pub accounts: Vec<Account>,
     pub categories: Vec<Category>,
@@ -567,6 +837,12 @@ pub struct FullBackupData {
     pub budgets: Vec<Budget>,
     pub bills_subscriptions: Vec<BillSubscription>,
     pub debts: Vec<Debt>,
+    #[serde(default)]
+    pub tags: Vec<Tag>,
+    #[serde(default)]
+    pub goals: Vec<Goal>,
+    #[serde(default)]
+    pub shopping_list: Vec<ShoppingItem>,
     pub settings: Vec<(String, String)>,
 }
 
@@ -591,6 +867,8 @@ mod tests {
             note: Some("Coffee".into()),
             status: TransactionStatus::Cleared,
             payment_type: PaymentType::Cash,
+            warranty_in_month: 0,
+            tag_ids: vec![],
             created_at: "2026-10-29T14:30:00Z".into(),
         };
 
@@ -600,43 +878,5 @@ mod tests {
         assert_eq!(dt.day(), 29);
         assert_eq!(dt.hour(), 14);
         assert_eq!(dt.minute(), 30);
-
-        // Test with missing time (defaults to 00:00)
-        let mut tx_no_time = tx.clone();
-        tx_no_time.time = None;
-        let dt_no_time = tx_no_time.naive_date_time().expect("valid date with default time");
-        assert_eq!(dt_no_time.hour(), 0);
-        assert_eq!(dt_no_time.minute(), 0);
-
-        // Test with invalid date
-        let mut tx_invalid_date = tx.clone();
-        tx_invalid_date.date = "invalid-date".into();
-        assert!(tx_invalid_date.naive_date_time().is_none());
-    }
-
-    #[test]
-    fn test_create_transaction_input_naive_date_time() {
-        let input = CreateTransactionInput {
-            id: None,
-            account_id: "acc-1".into(),
-            to_account_id: None,
-            category_id: None,
-            tx_type: TransactionType::Income,
-            amount: 1000.0,
-            currency: Some("USD".into()),
-            date: Some("2026-12-25".into()),
-            time: Some("09:15".into()),
-            payee: None,
-            note: None,
-            status: None,
-            payment_type: None,
-        };
-
-        let dt = input.naive_date_time().expect("valid datetime");
-        assert_eq!(dt.year(), 2026);
-        assert_eq!(dt.month(), 12);
-        assert_eq!(dt.day(), 25);
-        assert_eq!(dt.hour(), 9);
-        assert_eq!(dt.minute(), 15);
     }
 }

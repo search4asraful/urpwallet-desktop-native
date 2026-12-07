@@ -34,6 +34,7 @@ pub fn map_budget_row(row: &rusqlite::Row) -> rusqlite::Result<Budget> {
         id: row.get("id")?,
         name: row.get("name")?,
         amount: row.get("amount")?,
+        currency: row.get("currency").unwrap_or_else(|_| "BDT".to_string()),
         period,
         category_id,
         category_ids,
@@ -50,16 +51,18 @@ pub fn create_budget(conn: &Connection, input: CreateBudgetInput) -> DbResult<Bu
 
     let id = input.id.unwrap_or_else(|| format!("b_{}", &Uuid::new_v4().to_string()[..8]));
     let now = Utc::now().to_rfc3339();
+    let currency = input.currency.unwrap_or_else(|| "BDT".to_string());
     let category_ids_json = serde_json::to_string(&input.category_ids).unwrap_or_else(|_| "[]".to_string());
     let category_id = input.category_id.or_else(|| input.category_ids.first().cloned());
 
     conn.execute(
-        "INSERT INTO budgets (id, name, amount, period, category_id, category_ids, start_date, end_date, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO budgets (id, name, amount, currency, period, category_id, category_ids, start_date, end_date, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             id,
             input.name,
             input.amount,
+            currency,
             input.period.as_str(),
             category_id,
             category_ids_json,
@@ -74,7 +77,7 @@ pub fn create_budget(conn: &Connection, input: CreateBudgetInput) -> DbResult<Bu
 
 pub fn get_budget(conn: &Connection, id: &str) -> DbResult<Budget> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, amount, period, category_id, category_ids, start_date, end_date, created_at
+        "SELECT id, name, amount, currency, period, category_id, category_ids, start_date, end_date, created_at
          FROM budgets WHERE id = ?1",
     )?;
 
@@ -88,7 +91,7 @@ pub fn get_budget(conn: &Connection, id: &str) -> DbResult<Budget> {
 
 pub fn list_budgets(conn: &Connection) -> DbResult<Vec<Budget>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, amount, period, category_id, category_ids, start_date, end_date, created_at
+        "SELECT id, name, amount, currency, period, category_id, category_ids, start_date, end_date, created_at
          FROM budgets ORDER BY amount DESC, created_at ASC",
     )?;
 
@@ -217,6 +220,7 @@ pub fn update_budget(conn: &Connection, id: &str, input: UpdateBudgetInput) -> D
 
     let name = input.name.unwrap_or(current.name);
     let amount = input.amount.unwrap_or(current.amount);
+    let currency = input.currency.unwrap_or(current.currency);
     let period = input.period.unwrap_or(current.period);
     let category_ids = match input.category_ids {
         Some(val) => val,
@@ -234,13 +238,14 @@ pub fn update_budget(conn: &Connection, id: &str, input: UpdateBudgetInput) -> D
         "UPDATE budgets SET
             name = ?1,
             amount = ?2,
-            period = ?3,
-            category_id = ?4,
-            category_ids = ?5,
-            start_date = ?6,
-            end_date = ?7
-         WHERE id = ?8",
-        params![name, amount, period.as_str(), category_id, category_ids_json, start_date, end_date, id],
+            currency = ?3,
+            period = ?4,
+            category_id = ?5,
+            category_ids = ?6,
+            start_date = ?7,
+            end_date = ?8
+         WHERE id = ?9",
+        params![name, amount, currency, period.as_str(), category_id, category_ids_json, start_date, end_date, id],
     )?;
 
     get_budget(conn, id)

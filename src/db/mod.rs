@@ -367,6 +367,86 @@ impl Database {
         self.with_conn(|conn| repository::bills::execute_bill_payment(conn, id))
     }
 
+    pub fn settle_overdue_bill(&self, id: &str) -> DbResult<usize> {
+        self.with_conn(|conn| repository::bills::settle_overdue_bill(conn, id))
+    }
+
+    pub fn process_due_auto_bills(&self) -> DbResult<Vec<repository::bills::AutoRecordedBillResult>> {
+        self.with_conn(|conn| repository::bills::process_due_auto_bills(conn))
+    }
+
+    pub fn recalculate_account_balance(&self, id: &str) -> DbResult<Account> {
+        self.with_conn(|conn| repository::accounts::recalculate_account_balance(conn, id))
+    }
+
+    pub fn list_payees(&self) -> DbResult<Vec<String>> {
+        self.with_conn(|conn| repository::transactions::list_payees(conn))
+    }
+
+    // ------------------------------------------------------------------------
+    // Tags, Goals & Shopping List
+    // ------------------------------------------------------------------------
+
+    pub fn create_tag(&self, input: CreateTagInput) -> DbResult<Tag> {
+        self.with_conn(|conn| repository::tags::create_tag(conn, input))
+    }
+
+    pub fn list_tags(&self, include_archived: bool) -> DbResult<Vec<Tag>> {
+        self.with_conn(|conn| repository::tags::list_tags(conn, include_archived))
+    }
+
+    pub fn update_tag(&self, id: &str, input: UpdateTagInput) -> DbResult<Tag> {
+        self.with_conn(|conn| repository::tags::update_tag(conn, id, input))
+    }
+
+    pub fn delete_tag(&self, id: &str) -> DbResult<()> {
+        self.with_conn(|conn| repository::tags::delete_tag(conn, id))
+    }
+
+    pub fn create_goal(&self, input: CreateGoalInput) -> DbResult<Goal> {
+        self.with_conn(|conn| repository::goals::create_goal(conn, input))
+    }
+
+    pub fn list_goals(&self, status: Option<GoalStatus>) -> DbResult<Vec<Goal>> {
+        self.with_conn(|conn| repository::goals::list_goals(conn, status))
+    }
+
+    pub fn update_goal(&self, id: &str, input: UpdateGoalInput) -> DbResult<Goal> {
+        self.with_conn(|conn| repository::goals::update_goal(conn, id, input))
+    }
+
+    pub fn add_goal_contribution(&self, id: &str, amount: f64) -> DbResult<Goal> {
+        self.with_conn(|conn| repository::goals::add_goal_contribution(conn, id, amount))
+    }
+
+    pub fn delete_goal(&self, id: &str) -> DbResult<()> {
+        self.with_conn(|conn| repository::goals::delete_goal(conn, id))
+    }
+
+    pub fn create_shopping_item(&self, input: CreateShoppingInput) -> DbResult<ShoppingItem> {
+        self.with_conn(|conn| repository::shopping::create_shopping_item(conn, input))
+    }
+
+    pub fn list_shopping_items(&self) -> DbResult<Vec<ShoppingItem>> {
+        self.with_conn(|conn| repository::shopping::list_shopping_items(conn))
+    }
+
+    pub fn update_shopping_item(&self, id: &str, input: UpdateShoppingInput) -> DbResult<ShoppingItem> {
+        self.with_conn(|conn| repository::shopping::update_shopping_item(conn, id, input))
+    }
+
+    pub fn toggle_shopping_item(&self, id: &str) -> DbResult<ShoppingItem> {
+        self.with_conn(|conn| repository::shopping::toggle_shopping_item(conn, id))
+    }
+
+    pub fn clear_checked_shopping_items(&self) -> DbResult<usize> {
+        self.with_conn(|conn| repository::shopping::clear_checked_shopping_items(conn))
+    }
+
+    pub fn delete_shopping_item(&self, id: &str) -> DbResult<()> {
+        self.with_conn(|conn| repository::shopping::delete_shopping_item(conn, id))
+    }
+
     // ------------------------------------------------------------------------
     // Debts & Loans
     // ------------------------------------------------------------------------
@@ -479,6 +559,8 @@ mod tests {
             note: None,
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         });
 
         assert!(res.is_err(), "Expected foreign key violation for non-existent account");
@@ -494,6 +576,7 @@ mod tests {
             account_type: AccountType::Savings,
             currency: Some("EUR".into()),
             balance: Some(1000.0),
+            initial_balance: None,
             color: Some("#00FF00".into()),
             icon: Some("PiggyBank".into()),
         }).unwrap();
@@ -509,6 +592,7 @@ mod tests {
             account_type: AccountType::Cash,
             currency: None,
             balance: Some(500.0),
+            initial_balance: None,
             color: None,
             icon: None,
         }).unwrap();
@@ -555,6 +639,7 @@ mod tests {
             account_type: AccountType::CreditCard,
             currency: None,
             balance: Some(500.0),
+            initial_balance: None,
             color: None,
             icon: None,
         }).unwrap();
@@ -574,6 +659,8 @@ mod tests {
             note: None,
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         // Category deletion must fail because transaction references it
@@ -591,6 +678,7 @@ mod tests {
             account_type: AccountType::Bank,
             currency: Some("USD".into()),
             balance: Some(1000.0),
+            initial_balance: None,
             color: None,
             icon: None,
         }).unwrap();
@@ -601,6 +689,7 @@ mod tests {
             account_type: AccountType::Cash,
             currency: Some("USD".into()),
             balance: Some(100.0),
+            initial_balance: None,
             color: None,
             icon: None,
         }).unwrap();
@@ -620,6 +709,8 @@ mod tests {
             note: None,
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         assert_eq!(db.get_account(&acc1.id).unwrap().balance, 750.0);
@@ -639,6 +730,8 @@ mod tests {
             note: None,
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         assert_eq!(db.get_account(&acc1.id).unwrap().balance, 600.0);
@@ -668,6 +761,7 @@ mod tests {
             account_type: AccountType::Bank,
             currency: Some("USD".into()),
             balance: Some(1000.0),
+            initial_balance: None,
             color: None,
             icon: None,
         }).unwrap();
@@ -686,6 +780,8 @@ mod tests {
             note: None,
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         let tx2 = db.create_transaction(CreateTransactionInput {
@@ -702,6 +798,8 @@ mod tests {
             note: None,
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         // After tx1 (-100) and tx2 (+250), balance = 1150
@@ -728,6 +826,7 @@ mod tests {
             account_type: AccountType::Bank,
             currency: Some("USD".into()),
             balance: Some(1000.0),
+            initial_balance: None,
             color: None,
             icon: None,
         }).unwrap();
@@ -738,6 +837,7 @@ mod tests {
             account_type: AccountType::Cash,
             currency: Some("USD".into()),
             balance: Some(200.0),
+            initial_balance: None,
             color: None,
             icon: None,
         }).unwrap();
@@ -775,6 +875,8 @@ mod tests {
             note: Some("Weekly organic supplies".into()),
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         // Transaction 2: Income
@@ -792,6 +894,8 @@ mod tests {
             note: Some("Monthly direct deposit".into()),
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         // Transaction 3: Transfer Bank -> Cash
@@ -809,6 +913,8 @@ mod tests {
             note: Some("Weekend pocket money".into()),
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         // Filter: Expense only
@@ -908,6 +1014,7 @@ mod tests {
             account_type: AccountType::Bank,
             currency: Some("USD".into()),
             balance: Some(2000.0),
+            initial_balance: None,
             color: None,
             icon: None,
         }).unwrap();
@@ -924,6 +1031,9 @@ mod tests {
             next_date: "2026-10-15".into(),
             auto_record: Some(false),
             is_active: Some(true),
+            currency: None,
+            next_time: None,
+            tag_ids: vec![],
         }).unwrap();
 
         // One-click payment execution
@@ -942,6 +1052,8 @@ mod tests {
             amount: 100.0,
             settled_amount: None,
             due_date: None,
+            currency: None,
+            account_id: None,
             notes: None,
         }).unwrap();
 
@@ -967,6 +1079,7 @@ mod tests {
             account_type: AccountType::Bank,
             currency: Some("USD".into()),
             balance: Some(5000.0),
+            initial_balance: None,
             color: None,
             icon: None,
         }).unwrap();
@@ -988,6 +1101,7 @@ mod tests {
             category_id: Some(cat.id.clone()),
             category_ids: vec![cat.id.clone()],
             start_date: "2026-10-01".into(),
+            currency: None,
             end_date: "2026-10-31".into(),
         }).unwrap();
 
@@ -1006,6 +1120,8 @@ mod tests {
             note: None,
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         db.create_transaction(CreateTransactionInput {
@@ -1022,6 +1138,8 @@ mod tests {
             note: None,
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         let progress = db.list_budgets_with_progress(Some("USD")).unwrap();
@@ -1043,6 +1161,7 @@ mod tests {
             account_type: AccountType::Bank,
             currency: Some("USD".into()),
             balance: Some(5000.0),
+            initial_balance: None,
             color: None,
             icon: None,
         }).unwrap();
@@ -1083,6 +1202,7 @@ mod tests {
             category_id: None,
             category_ids: vec![cat1.id.clone(), cat2.id.clone()],
             start_date: "2026-10-01".into(),
+            currency: None,
             end_date: "2026-10-31".into(),
         }).unwrap();
 
@@ -1101,6 +1221,8 @@ mod tests {
             note: None,
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         // Tx 2 in cat2 (Dining Out): $50 -> SHOULD BE TRACKED
@@ -1118,6 +1240,8 @@ mod tests {
             note: None,
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         // Tx 3 in cat_other (Electronics): $200 -> SHOULD NOT BE TRACKED BY THIS BUDGET
@@ -1135,6 +1259,8 @@ mod tests {
             note: None,
             status: None,
             payment_type: None,
+            warranty_in_month: None,
+            tag_ids: vec![],
         }).unwrap();
 
         let progress = db.list_budgets_with_progress(Some("USD")).unwrap();
@@ -1208,6 +1334,7 @@ mod tests {
             account_type: AccountType::Bank,
             currency: Some("USD".into()),
             balance: Some(2500.0),
+            initial_balance: None,
             color: Some("#10B981".into()),
             icon: Some("wallet".into()),
         }).unwrap();
@@ -1231,6 +1358,7 @@ mod tests {
             account_type: AccountType::Savings,
             currency: Some("USD".into()),
             balance: Some(500.0),
+            initial_balance: None,
             color: Some("#3B82F6".into()),
             icon: Some("vault".into()),
         }).unwrap();
@@ -1267,5 +1395,117 @@ mod tests {
                 assert_eq!(default_path, download_dir);
             }
         }
+    }
+
+    #[test]
+    fn test_tags_goals_shopping_and_auto_bills_cron() {
+        let db = Database::open_in_memory().unwrap();
+        db.seed().unwrap();
+
+        // 1. Account + Recalculate
+        let acc = db.create_account(CreateAccountInput {
+            id: Some("acc_cron".into()),
+            name: "MFS Wallet".into(),
+            account_type: AccountType::Mfs,
+            currency: Some("BDT".into()),
+            balance: Some(1000.0),
+            initial_balance: Some(1000.0),
+            color: None,
+            icon: None,
+        }).unwrap();
+
+        // 2. Tags + Transaction tagging
+        let tag = db.create_tag(CreateTagInput {
+            id: None,
+            name: "Subscription".into(),
+            color: Some("#8B5CF6".into()),
+            note: None,
+            status: None,
+        }).unwrap();
+
+        let tx = db.create_transaction(CreateTransactionInput {
+            id: None,
+            account_id: acc.id.clone(),
+            to_account_id: None,
+            category_id: None,
+            tx_type: TransactionType::Expense,
+            amount: 200.0,
+            currency: None,
+            date: Some("2026-10-01".into()),
+            time: Some("10:00".into()),
+            payee: Some("ISP".into()),
+            note: None,
+            status: None,
+            payment_type: Some(PaymentType::MobilePayment),
+            warranty_in_month: Some(12),
+            tag_ids: vec![tag.id.clone()],
+        }).unwrap();
+        assert_eq!(tx.tags.len(), 1);
+        assert_eq!(tx.transaction.warranty_in_month, 12);
+
+        let recalc = db.recalculate_account_balance(&acc.id).unwrap();
+        assert_eq!(recalc.balance, 800.0);
+
+        // Deleting tag removes reference from transaction
+        db.delete_tag(&tag.id).unwrap();
+        let tx_after = db.get_transaction(&tx.transaction.id).unwrap();
+        assert!(tx_after.transaction.tag_ids.is_empty());
+
+        // 3. Goals + auto-complete on contribution
+        let goal = db.create_goal(CreateGoalInput {
+            id: None,
+            name: "New Phone".into(),
+            target_amount: 500.0,
+            current_amount: Some(300.0),
+            currency: Some("BDT".into()),
+            deadline: None,
+            color: None,
+            icon: None,
+            note: None,
+            status: None,
+        }).unwrap();
+        let funded = db.add_goal_contribution(&goal.id, 250.0).unwrap();
+        assert_eq!(funded.current_amount, 550.0);
+        assert_eq!(funded.status, GoalStatus::Completed);
+
+        // 4. Shopping list
+        let item = db.create_shopping_item(CreateShoppingInput {
+            id: None,
+            title: "Milk".into(),
+            quantity: Some("2L".into()),
+            estimated_price: Some(180.0),
+            currency: Some("BDT".into()),
+            category: Some("Groceries".into()),
+            note: None,
+            priority: Some(ShoppingPriority::High),
+        }).unwrap();
+        let toggled = db.toggle_shopping_item(&item.id).unwrap();
+        assert!(toggled.is_checked);
+        assert_eq!(db.clear_checked_shopping_items().unwrap(), 1);
+
+        // 5. Auto-record Bills Cron
+        let yesterday = (chrono::Local::now().date_naive() - chrono::Days::new(1))
+            .format("%Y-%m-%d")
+            .to_string();
+        db.create_bill(CreateBillInput {
+            id: Some("bill_cron_1".into()),
+            name: "Daily Coffee".into(),
+            amount: 50.0,
+            currency: Some("BDT".into()),
+            bill_type: Some(TransactionType::Expense),
+            account_id: acc.id.clone(),
+            category_id: None,
+            payee: None,
+            frequency: Some(BillFrequency::Daily),
+            next_date: yesterday,
+            next_time: Some("00:01".into()),
+            auto_record: Some(true),
+            is_active: Some(true),
+            tag_ids: vec![],
+        }).unwrap();
+
+        let recorded = db.process_due_auto_bills().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert!(recorded[0].occurrences >= 2);
     }
 }

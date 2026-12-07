@@ -22,6 +22,8 @@ pub fn map_debt_row(row: &rusqlite::Row) -> rusqlite::Result<Debt> {
         debt_type,
         person_name: row.get("person_name")?,
         amount: row.get("amount")?,
+        currency: row.get("currency").unwrap_or_else(|_| "BDT".to_string()),
+        account_id: row.get("account_id").unwrap_or(None),
         settled_amount: row.get("settled_amount")?,
         due_date: row.get("due_date")?,
         notes: row.get("notes")?,
@@ -30,13 +32,14 @@ pub fn map_debt_row(row: &rusqlite::Row) -> rusqlite::Result<Debt> {
     })
 }
 
-pub fn create_debt(conn: &Connection, input: CreateDebtInput) -> DbResult<Debt> {
+pub fn create_debt(conn: &mut Connection, input: CreateDebtInput) -> DbResult<Debt> {
     if input.amount <= 0.0 {
         return Err(DbError::Validation("Debt amount must be greater than zero".into()));
     }
 
     let id = input.id.unwrap_or_else(|| format!("d_{}", &Uuid::new_v4().to_string()[..8]));
     let now = Utc::now().to_rfc3339();
+    let currency = input.currency.clone().unwrap_or_else(|| "BDT".to_string());
     let settled = input.settled_amount.unwrap_or(0.0);
     let status = if settled >= input.amount {
         DebtStatus::Settled
@@ -45,13 +48,15 @@ pub fn create_debt(conn: &Connection, input: CreateDebtInput) -> DbResult<Debt> 
     };
 
     conn.execute(
-        "INSERT INTO debts (id, type, person_name, amount, settled_amount, due_date, notes, status, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO debts (id, type, person_name, amount, currency, account_id, settled_amount, due_date, notes, status, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             id,
             input.debt_type.as_str(),
             input.person_name,
             input.amount,
+            currency,
+            input.account_id,
             settled,
             input.due_date,
             input.notes,
@@ -60,12 +65,48 @@ pub fn create_debt(conn: &Connection, input: CreateDebtInput) -> DbResult<Debt> 
         ],
     )?;
 
+    if let Some(ref acc_id) = input.account_id {
+        if !acc_id.is_empty() {
+            let is_loan = input.debt_type == DebtType::LoanOwedToMe;
+            let tx_type = if is_loan {
+                TransactionType::Expense
+            } else {
+                TransactionType::Income
+            };
+            let note = format!(
+                "Debt/Loan recorded ({} {})",
+                if is_loan { "Lent to" } else { "Borrowed from" },
+                input.person_name
+            );
+            create_transaction(
+                conn,
+                CreateTransactionInput {
+                    id: None,
+                    account_id: acc_id.clone(),
+                    to_account_id: None,
+                    category_id: None,
+                    tx_type,
+                    amount: input.amount,
+                    currency: Some(currency),
+                    date: Some(Utc::now().format("%Y-%m-%d").to_string()),
+                    time: Some(Utc::now().format("%H:%M").to_string()),
+                    payee: Some(input.person_name.clone()),
+                    note: Some(note),
+                    status: None,
+                    payment_type: None,
+                    warranty_in_month: None,
+                    tag_ids: vec![],
+                },
+            )?;
+        }
+    }
+
     get_debt(conn, &id)
 }
 
 pub fn get_debt(conn: &Connection, id: &str) -> DbResult<Debt> {
     let mut stmt = conn.prepare(
-        "SELECT id, type, person_name, amount, settled_amount, due_date, notes, status, created_at
+        "SELECT id, type, person_name, amount, currency, account_id, settled_amount, due_date, notes, status, created_at
          FROM debts WHERE id = ?1",
     )?;
 
@@ -79,10 +120,10 @@ pub fn get_debt(conn: &Connection, id: &str) -> DbResult<Debt> {
 
 pub fn list_debts(conn: &Connection, active_only: bool) -> DbResult<Vec<Debt>> {
     let sql = if active_only {
-        "SELECT id, type, person_name, amount, settled_amount, due_date, notes, status, created_at
+        "SELECT id, type, person_name, amount, currency, account_id, settled_amount, due_date, notes, status, created_at
          FROM debts WHERE status = 'active' ORDER BY created_at DESC"
     } else {
-        "SELECT id, type, person_name, amount, settled_amount, due_date, notes, status, created_at
+        "SELECT id, type, person_name, amount, currency, account_id, settled_amount, due_date, notes, status, created_at
          FROM debts ORDER BY status ASC, created_at DESC"
     };
 
@@ -102,6 +143,11 @@ pub fn update_debt(conn: &Connection, id: &str, input: UpdateDebtInput) -> DbRes
     let debt_type = input.debt_type.unwrap_or(current.debt_type);
     let person_name = input.person_name.unwrap_or(current.person_name);
     let amount = input.amount.unwrap_or(current.amount);
+    let currency = input.currency.unwrap_or(current.currency);
+    let account_id = match input.account_id {
+        Some(val) => val,
+        None => current.account_id,
+    };
     let settled_amount = input.settled_amount.unwrap_or(current.settled_amount);
     let due_date = match input.due_date {
         Some(val) => val,
@@ -127,15 +173,19 @@ pub fn update_debt(conn: &Connection, id: &str, input: UpdateDebtInput) -> DbRes
             type = ?1,
             person_name = ?2,
             amount = ?3,
-            settled_amount = ?4,
-            due_date = ?5,
-            notes = ?6,
-            status = ?7
-         WHERE id = ?8",
+            currency = ?4,
+            account_id = ?5,
+            settled_amount = ?6,
+            due_date = ?7,
+            notes = ?8,
+            status = ?9
+         WHERE id = ?10",
         params![
             debt_type.as_str(),
             person_name,
             amount,
+            currency,
+            account_id,
             settled_amount,
             due_date,
             notes,
@@ -209,6 +259,8 @@ pub fn record_debt_payment(
                 note: Some(note),
                 status: None,
                 payment_type: None,
+                warranty_in_month: None,
+                tag_ids: vec![],
             },
         )?;
     }

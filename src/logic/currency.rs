@@ -187,6 +187,30 @@ pub fn load_cached_exchange_rates() {
     }
 }
 
+pub fn get_cached_rates_snapshot() -> StoredExchangeRates {
+    if let Ok(guard) = DYNAMIC_RATES.read()
+        && let Some(ref stored) = *guard
+    {
+        return stored.clone();
+    }
+    load_cached_exchange_rates();
+    if let Ok(guard) = DYNAMIC_RATES.read()
+        && let Some(ref stored) = *guard
+    {
+        return stored.clone();
+    }
+    StoredExchangeRates {
+        time_last_update_unix: 0,
+        rates: HashMap::new(),
+    }
+}
+
+pub fn needs_rates_refresh() -> bool {
+    let snap = get_cached_rates_snapshot();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    now.saturating_sub(snap.time_last_update_unix) >= 86_400
+}
+
 /// Saves exchange rates to exchange_rates.json.
 pub fn save_exchange_rates_to_file(rates: &StoredExchangeRates) {
     let path = crate::db::config::AppConfig::exchange_rates_file_path();

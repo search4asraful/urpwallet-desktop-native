@@ -533,6 +533,10 @@ pub fn restore_backup(file_id: &str, db: &Database) -> Result<(), String> {
     db.import_full_backup(&backup_data)
         .map_err(|e| format!("Failed to restore ledger data: {e}"))?;
 
+    if let Ok(hash) = compute_backup_hash(db) {
+        let _ = db.set_setting("gdrive_last_backup_hash", &hash);
+    }
+
     Ok(())
 }
 
@@ -591,6 +595,8 @@ pub fn disconnect(db: &Database) -> Result<(), String> {
     let _ = db.set_setting("gdrive_refresh_token", "");
     let _ = db.set_setting("gdrive_token_expires_at", "0");
     let _ = db.set_setting("gdrive_user_email", "");
+    let _ = db.set_setting("gdrive_folder_id", "");
+    let _ = db.set_setting("gdrive_last_backup_hash", "");
     let _ = db.set_setting("gdrive_auto_backup", "false");
     let _ = db.set_setting("gdrive_last_backup_status", "");
     let _ = db.set_setting("gdrive_last_backup_error", "");
@@ -910,6 +916,7 @@ mod tests {
             account_type: crate::db::models::AccountType::Bank,
             currency: Some("USD".to_string()),
             balance: Some(1000.0),
+            initial_balance: Some(1000.0),
             color: Some("#10B981".to_string()),
             icon: Some("wallet".to_string()),
         });

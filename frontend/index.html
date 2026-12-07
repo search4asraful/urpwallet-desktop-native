@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>urpwallet — Personal Finance</title>
+  <link rel="icon" type="image/png" href="logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-logo" title="urpwallet">
+          <img src="logo.png" alt="urpwallet" class="brand-logo-img" />
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">urpwallet</span>
+          <span class="brand-sub">Local-First Ledger</span>
+        </div>
+        <button id="btn-sidebar-toggle" class="sidebar-toggle-btn" title="Collapse Sidebar (Ctrl+B)" aria-label="Toggle Sidebar"></button>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <button id="btn-gdrive-quick" class="nav-pill-btn" title="Google Drive Sync">
+          <span class="dot" id="gdrive-status-dot"></span>
+          <span id="gdrive-status-label">Cloud Sync</span>
+        </button>
+        <div class="version-label" id="app-version-label">v1.1.0</div>
+      </div>
+    </aside>
+
+    <!-- Main Area -->
+    <div class="main-container">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="page-title" class="page-title">Dashboard</h1>
+          <span class="topbar-sep" aria-hidden="true">·</span>
+          <span id="page-subtitle" class="page-subtitle"></span>
+        </div>
+        <div class="topbar-actions">
+          <div class="topbar-quick-group" role="group" aria-label="Quick Actions">
+            <button id="btn-quick-expense" class="topbar-quick-btn is-expense" title="New Expense">
+              <span class="q-dot"></span>Expense
+            </button>
+            <button id="btn-quick-income" class="topbar-quick-btn is-income" title="New Income">
+              <span class="q-dot"></span>Income
+            </button>
+            <button id="btn-quick-transfer" class="topbar-quick-btn is-transfer" title="New Transfer">
+              <span class="q-dot"></span>Transfer
+            </button>
+          </div>
+          <div class="divider-v"></div>
+          <button id="btn-privacy-toggle" class="topbar-icon-btn" title="Toggle Privacy Mode"></button>
+          <button id="btn-lock-app" class="topbar-icon-btn hidden" title="Lock App"></button>
+        </div>
+      </header>
+
+      <!-- Main Scrollable View -->
+      <main id="view-root" class="view-root"></main>
+    </div>
+  </div>
+
+  <!-- Modal Backdrop & Container -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div id="modal-container" class="modal-container" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- PIN Lock Overlay -->
+  <div id="pin-overlay" class="pin-overlay hidden">
+    <div class="pin-card">
+      <div class="pin-icon">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      </div>
+      <h2>urpwallet Locked</h2>
+      <p id="pin-subtitle" class="muted">Enter your Master PIN to unlock</p>
+      <div class="pin-input-wrap">
+        <input id="pin-input" type="password" inputmode="numeric" maxlength="12" class="pin-input" placeholder="••••••" autocomplete="off" />
+        <button id="pin-eye-btn" type="button" class="pin-eye-btn" title="Show PIN" aria-label="Show PIN"></button>
+      </div>
+      <p id="pin-error" class="pin-error hidden"></p>
+      <button id="pin-submit-btn" class="btn btn-primary btn-full">Unlock</button>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

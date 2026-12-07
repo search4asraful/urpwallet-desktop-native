@@ -1,145 +1,211 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use urpwallet::db::Database;
-
-use crate::ui::handlers::{
-    accounts::register_account_handlers,
-    bills::register_bill_handlers,
-    budgets::register_budget_handlers,
-    debts::register_debt_handlers,
-    gdrive::{refresh_gdrive_state, register_gdrive_handlers},
-    io::register_io_handlers,
-    settings::register_settings_handlers,
-    transactions::register_transaction_handlers,
+use std::sync::{Arc, Mutex};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, Manager, WindowEvent,
 };
-use crate::ui::refresh::refresh_ui;
+use tauri_plugin_autostart::MacosLauncher;
 
-mod ui;
+use urpwallet::commands::{self, AppState};
+use urpwallet::cron::{self, CronStatus, UpdateInfo};
+use urpwallet::db::Database;
+use urpwallet::logic::currency;
 
-slint::include_modules!();
+fn main() {
+    let db = Database::open_default().expect("Failed to initialize urpwallet SQLite database");
+    currency::load_cached_exchange_rates();
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("Starting urpwallet Native Desktop Application...");
+    let start_minimized = std::env::args().any(|a| a == "--minimized" || a == "--background");
+    let cron_status = Arc::new(Mutex::new(CronStatus::default()));
+    let update_info = Arc::new(Mutex::new(UpdateInfo {
+        current_version: env!("CARGO_PKG_VERSION").to_string(),
+        ..Default::default()
+    }));
 
-    // 1. Initialize SQLite Database (WAL mode, Foreign Keys)
-    let db = Database::open_default()?;
-    println!("Database initialized at standard platform user directory.");
+    let db_for_setup = db.clone();
+    let cron_for_setup = cron_status.clone();
+    let update_for_setup = update_info.clone();
 
-    // 2. Instantiate Slint MainWindow
-    let main_window = MainWindow::new()?;
+    let db_for_window = db.clone();
 
-    // 3. Check Master PIN protection
-    let is_pin_enabled = db.is_pin_enabled().unwrap_or(false);
-    main_window.set_pin_protected(is_pin_enabled);
-    main_window.set_is_locked(is_pin_enabled);
-
-    // 4. Initial Theme, Privacy & Layout Setup
-    let initial_privacy = db
-        .get_setting("privacy_mode")?
-        .map(|v| v == "true" || v == "1")
-        .unwrap_or(false);
-    main_window.set_privacy_mode(initial_privacy);
-
-    let initial_sidebar_collapsed = db
-        .get_setting("sidebar_collapsed")?
-        .map(|v| v == "true" || v == "1")
-        .unwrap_or(false);
-    main_window.set_sidebar_collapsed(initial_sidebar_collapsed);
-
-    let initial_theme = db
-        .get_setting("theme")?
-        .unwrap_or_else(|| "dark".to_string());
-    let theme_mode = match initial_theme.as_str() {
-        "light" => 0,
-        "dark" => 1,
-        "oled" | "midnight" => 2,
-        "emerald" => 3,
-        _ => 1,
-    };
-    main_window.global::<Theme>().set_mode(theme_mode);
-
-    // Initial Exchange Rates Setup (loads exchange_rates.json and checks 24h sync)
-    urpwallet::logic::load_cached_exchange_rates();
-    {
-        let ui_weak = main_window.as_weak();
-        let db_clone = db.clone();
-        urpwallet::logic::check_and_spawn_rates_update_with_callback(Some(move || {
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = ui_weak.upgrade() {
-                    refresh_ui(&ui, &db_clone);
-                }
-            });
-        }));
-    }
-
-    // 5. Wire all event handlers & callbacks
-    {
-        let ui_weak = main_window.as_weak();
-        main_window.on_dismiss_toast(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                crate::ui::toast::dismiss_toast(&ui);
+    tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--minimized"]),
+        ))
+        .manage(AppState {
+            db,
+            cron_status,
+            update_info,
+        })
+        .setup(move |app| {
+            // 1. Hide window if launched with --minimized (autostart background mode)
+            if start_minimized
+                && let Some(win) = app.get_webview_window("main")
+            {
+                let _ = win.hide();
             }
-        });
-    }
 
-    register_settings_handlers(&main_window, &db);
-    register_transaction_handlers(&main_window, &db);
-    register_account_handlers(&main_window, &db);
-    register_budget_handlers(&main_window, &db);
-    register_bill_handlers(&main_window, &db);
-    register_debt_handlers(&main_window, &db);
-    register_io_handlers(&main_window, &db);
-    register_gdrive_handlers(&main_window, &db);
+            // 2. Build System Tray
+            let open_item = MenuItem::with_id(app, "open", "Open urpwallet", true, None::<&str>)?;
+            let sync_item =
+                MenuItem::with_id(app, "sync", "Run Bills & Sync Now", true, None::<&str>)?;
+            let lock_item = MenuItem::with_id(app, "lock", "Lock App", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit urpwallet", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_item, &sync_item, &lock_item, &quit_item])?;
 
-    // 6. Initial data population
-    refresh_ui(&main_window, &db);
-    refresh_gdrive_state(&main_window, &db);
+            let icon_bytes = include_bytes!("../assets/icon-256.png");
+            let tray_icon = tauri::image::Image::from_bytes(icon_bytes)
+                .unwrap_or_else(|_| app.default_window_icon().unwrap().clone());
 
-    // 7. In-App Background Scheduler (Continuous Sync Daemon, No Cron Job Required)
-    let _scheduler_handle = {
-        let ui_weak = main_window.as_weak();
-        let db_clone = db.clone();
-        urpwallet::gdrive::start_background_scheduler(
-            db.clone(),
-            std::time::Duration::from_secs(60),
-            move |sync_res| {
-                // Check 24-hour exchange rates sync
-                {
-                    let ui_weak = ui_weak.clone();
-                    let db_clone = db_clone.clone();
-                    urpwallet::logic::check_and_spawn_rates_update_with_callback(Some(move || {
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = ui_weak.upgrade() {
-                                refresh_ui(&ui, &db_clone);
-                            }
-                        });
-                    }));
-                }
+            let app_handle_menu = app.handle().clone();
+            let db_menu = db_for_setup.clone();
+            let cron_menu = cron_for_setup.clone();
 
-                let ui_weak = ui_weak.clone();
-                let db_clone = db_clone.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(ui) = ui_weak.upgrade() else { return; };
-                    match sync_res {
-                        urpwallet::gdrive::SyncResult::Uploaded(file) => {
-                            println!("Scheduled backup uploaded to Google Drive: {}", file.name);
-                            refresh_gdrive_state(&ui, &db_clone);
-                            ui.set_gdrive_status_msg(format!("✓ Scheduled backup synced: {}", file.name).into());
-                            crate::ui::toast::show_success(&ui, format!("Scheduled backup synced: {}", file.name));
+            let _tray = TrayIconBuilder::new()
+                .icon(tray_icon)
+                .tooltip("urpwallet — Personal Finance")
+                .menu(&menu)
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "open" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.unminimize();
+                            let _ = win.set_focus();
                         }
-                        urpwallet::gdrive::SyncResult::AlreadyUpToDate { last_backup_time, .. } => {
-                            ui.set_gdrive_last_backup(last_backup_time.into());
-                            ui.set_gdrive_status_msg("✓ Cloud backup in sync (no changes detected)".into());
-                        }
-                        urpwallet::gdrive::SyncResult::NotDue { .. }
-                        | urpwallet::gdrive::SyncResult::SkippedNotConfigured => {}
                     }
-                });
-            },
-        )
-    };
+                    "sync" => {
+                        let app_c = app_handle_menu.clone();
+                        let db_c = db_menu.clone();
+                        let cron_c = cron_menu.clone();
+                        std::thread::spawn(move || {
+                            cron::run_bills_cron(&app_c, &db_c, &cron_c);
+                            cron::run_rates_cron(&app_c, &cron_c, true);
+                            cron::run_gdrive_cron(&app_c, &db_c, &cron_c);
+                        });
+                    }
+                    "lock" => {
+                        let _ = app.emit("lock-app", "tray");
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.unminimize();
+                            let _ = win.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
 
-    // 8. Run GUI event loop
-    main_window.run()?;
-    Ok(())
+            // 3. Start persistent background cron service
+            cron::start_cron_service(
+                app.handle().clone(),
+                db_for_setup,
+                cron_for_setup,
+                update_for_setup,
+            );
+
+            Ok(())
+        })
+        .on_window_event(move |window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let minimize_to_tray = db_for_window
+                    .get_setting("minimize_to_tray")
+                    .ok()
+                    .flatten()
+                    .map(|v| v != "false")
+                    .unwrap_or(true);
+
+                if minimize_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    let _ = window.emit("window-hidden", "tray");
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_app_snapshot,
+            commands::get_reports_data,
+            commands::list_transactions,
+            commands::create_transaction,
+            commands::update_transaction,
+            commands::delete_transaction,
+            commands::delete_transactions_bulk,
+            commands::create_account,
+            commands::update_account,
+            commands::delete_account,
+            commands::recalculate_account_balance,
+            commands::create_category,
+            commands::update_category,
+            commands::delete_category,
+            commands::create_tag,
+            commands::update_tag,
+            commands::delete_tag,
+            commands::create_budget,
+            commands::update_budget,
+            commands::delete_budget,
+            commands::create_bill,
+            commands::update_bill,
+            commands::delete_bill,
+            commands::execute_bill_payment,
+            commands::settle_overdue_bill,
+            commands::run_bills_cron_now,
+            commands::create_goal,
+            commands::update_goal,
+            commands::add_goal_contribution,
+            commands::delete_goal,
+            commands::create_debt,
+            commands::update_debt,
+            commands::record_debt_payment,
+            commands::delete_debt,
+            commands::create_shopping_item,
+            commands::update_shopping_item,
+            commands::toggle_shopping_item,
+            commands::clear_checked_shopping_items,
+            commands::delete_shopping_item,
+            commands::set_setting,
+            commands::set_autostart,
+            commands::get_autostart_status,
+            commands::verify_master_pin,
+            commands::set_master_pin,
+            commands::disable_master_pin,
+            commands::refresh_exchange_rates_now,
+            commands::pick_database_path,
+            commands::switch_database,
+            commands::reset_default_database,
+            commands::pick_export_path,
+            commands::reset_default_export_path,
+            commands::export_json_backup,
+            commands::import_json_backup,
+            commands::export_csv_transactions,
+            commands::reset_and_seed_demo,
+            commands::check_updates_now,
+            commands::open_external_url,
+            commands::get_gdrive_state,
+            commands::save_gdrive_settings,
+            commands::start_gdrive_oauth,
+            commands::exchange_gdrive_code,
+            commands::disconnect_gdrive,
+            commands::gdrive_upload_now,
+            commands::gdrive_list_backups,
+            commands::gdrive_restore_backup,
+            commands::gdrive_delete_backup,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
 }

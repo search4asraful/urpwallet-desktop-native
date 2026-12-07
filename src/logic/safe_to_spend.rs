@@ -1,7 +1,8 @@
 use chrono::{Datelike, NaiveDate};
+use serde::{Deserialize, Serialize};
 use crate::db::models::BudgetWithProgress;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BudgetPacing {
     pub budget_id: String,
     pub budget_name: String,
@@ -16,7 +17,7 @@ pub struct BudgetPacing {
     pub category_icon: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SafeToSpendResult {
     /// Safe amount to spend per day for the rest of the current month
     pub daily_safe_to_spend: f64,
@@ -163,6 +164,7 @@ mod tests {
                     id: "b1".into(),
                     name: "Food".into(),
                     amount: 500.0,
+                    currency: "USD".into(),
                     period: BudgetPeriod::Monthly,
                     category_id: None,
                     category_ids: vec![],
@@ -182,6 +184,7 @@ mod tests {
                     id: "b2".into(),
                     name: "Entertainment".into(),
                     amount: 140.0,
+                    currency: "USD".into(),
                     period: BudgetPeriod::Monthly,
                     category_id: None,
                     category_ids: vec![],
@@ -223,6 +226,7 @@ mod tests {
                 id: "b1".into(),
                 name: "Shopping".into(),
                 amount: 200.0,
+                currency: "USD".into(),
                 period: BudgetPeriod::Monthly,
                 category_id: None,
                 category_ids: vec![],

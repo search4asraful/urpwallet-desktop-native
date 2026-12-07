@@ -3,9 +3,10 @@ use chrono::Utc;
 use uuid::Uuid;
 use crate::db::error::{DbError, DbResult};
 use crate::db::models::{
-    PaymentType, Transaction, TransactionFilter, TransactionStatus, TransactionType,
+    PaymentType, Tag, Transaction, TransactionFilter, TransactionStatus, TransactionType,
     TransactionWithDetails, CreateTransactionInput, UpdateTransactionInput,
 };
+use crate::db::repository::tags::list_tags;
 
 pub fn map_transaction_row(row: &rusqlite::Row) -> rusqlite::Result<Transaction> {
     let tx_type_str: String = row.get("type")?;
@@ -19,6 +20,9 @@ pub fn map_transaction_row(row: &rusqlite::Row) -> rusqlite::Result<Transaction>
     let payment_type_str: String = row.get("payment_type")?;
     let payment_type = PaymentType::from_str_val(&payment_type_str)
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(12, rusqlite::types::Type::Text, Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, e))))?;
+
+    let tag_ids_raw: String = row.get("tag_ids").unwrap_or_else(|_| "[]".to_string());
+    let tag_ids: Vec<String> = serde_json::from_str(&tag_ids_raw).unwrap_or_default();
 
     Ok(Transaction {
         id: row.get("id")?,
@@ -34,6 +38,8 @@ pub fn map_transaction_row(row: &rusqlite::Row) -> rusqlite::Result<Transaction>
         note: row.get("note")?,
         status,
         payment_type,
+        warranty_in_month: row.get("warranty_in_month").unwrap_or(0),
+        tag_ids,
         created_at: row.get("created_at")?,
     })
 }
@@ -51,6 +57,7 @@ pub fn map_transaction_with_details_row(row: &rusqlite::Row) -> rusqlite::Result
         account_currency: row.get("account_currency")?,
         to_account_name: row.get("to_account_name")?,
         to_account_currency: row.get("to_account_currency")?,
+        tags: Vec::new(),
     })
 }
 
@@ -91,14 +98,17 @@ pub fn create_transaction(
         }
     };
 
+    let warranty = input.warranty_in_month.unwrap_or(0);
+    let tag_ids_json = serde_json::to_string(&input.tag_ids).unwrap_or_else(|_| "[]".to_string());
+
     let tx = conn.transaction()?;
 
     // 1. Insert transaction
     tx.execute(
         "INSERT INTO transactions (
             id, account_id, to_account_id, category_id, type, amount, currency,
-            date, time, payee, note, status, payment_type, created_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            date, time, payee, note, status, payment_type, warranty_in_month, tag_ids, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             id,
             input.account_id,
@@ -113,6 +123,8 @@ pub fn create_transaction(
             input.note,
             status.as_str(),
             payment_type.as_str(),
+            warranty,
+            tag_ids_json,
             now
         ],
     )?;
@@ -167,7 +179,7 @@ pub fn get_transaction(conn: &Connection, id: &str) -> DbResult<TransactionWithD
     let sql = "
         SELECT 
             t.id, t.account_id, t.to_account_id, t.category_id, t.type, t.amount, t.currency,
-            t.date, t.time, t.payee, t.note, t.status, t.payment_type, t.created_at,
+            t.date, t.time, t.payee, t.note, t.status, t.payment_type, t.warranty_in_month, t.tag_ids, t.created_at,
             c.name as category_name, c.icon as category_icon, c.color as category_color,
             a.name as account_name, a.color as account_color, a.icon as account_icon, a.currency as account_currency,
             a2.name as to_account_name, a2.currency as to_account_currency
@@ -179,10 +191,18 @@ pub fn get_transaction(conn: &Connection, id: &str) -> DbResult<TransactionWithD
     ";
 
     let mut stmt = conn.prepare(sql)?;
-    let tx = stmt
+    let mut tx = stmt
         .query_row(params![id], map_transaction_with_details_row)
         .optional()?
         .ok_or_else(|| DbError::NotFound(format!("Transaction not found: {id}")))?;
+
+    if !tx.transaction.tag_ids.is_empty() {
+        let all_tags = list_tags(conn, true).unwrap_or_default();
+        tx.tags = all_tags
+            .into_iter()
+            .filter(|tg| tx.transaction.tag_ids.contains(&tg.id))
+            .collect();
+    }
 
     Ok(tx)
 }
@@ -208,6 +228,11 @@ pub fn list_transactions(
     if let Some(ref cat_id) = filter.category_id {
         conditions.push("t.category_id = ?");
         params_vec.push(Box::new(cat_id.clone()));
+    }
+
+    if let Some(ref tag_id) = filter.tag_id {
+        conditions.push("t.tag_ids LIKE ?");
+        params_vec.push(Box::new(format!("%\"{tag_id}\"%")));
     }
 
     if let Some(ref start) = filter.start_date {
@@ -244,7 +269,7 @@ pub fn list_transactions(
     let sql = format!(
         "SELECT 
             t.id, t.account_id, t.to_account_id, t.category_id, t.type, t.amount, t.currency,
-            t.date, t.time, t.payee, t.note, t.status, t.payment_type, t.created_at,
+            t.date, t.time, t.payee, t.note, t.status, t.payment_type, t.warranty_in_month, t.tag_ids, t.created_at,
             c.name as category_name, c.icon as category_icon, c.color as category_color,
             a.name as account_name, a.color as account_color, a.icon as account_icon, a.currency as account_currency,
             a2.name as to_account_name, a2.currency as to_account_currency
@@ -264,9 +289,18 @@ pub fn list_transactions(
     let rusqlite_params: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
     let rows = stmt.query_map(rusqlite_params.as_slice(), map_transaction_with_details_row)?;
 
+    let all_tags: Vec<Tag> = list_tags(conn, true).unwrap_or_default();
     let mut list = Vec::new();
     for row in rows {
-        list.push(row?);
+        let mut item = row?;
+        if !item.transaction.tag_ids.is_empty() && !all_tags.is_empty() {
+            item.tags = all_tags
+                .iter()
+                .filter(|tg| item.transaction.tag_ids.contains(&tg.id))
+                .cloned()
+                .collect();
+        }
+        list.push(item);
     }
     Ok(list)
 }
@@ -319,6 +353,9 @@ pub fn update_transaction(
     };
     let new_status = input.status.unwrap_or(old_tx.status);
     let new_payment_type = input.payment_type.unwrap_or(old_tx.payment_type);
+    let new_warranty = input.warranty_in_month.unwrap_or(old_tx.warranty_in_month);
+    let new_tag_ids = input.tag_ids.unwrap_or(old_tx.tag_ids);
+    let new_tag_ids_json = serde_json::to_string(&new_tag_ids).unwrap_or_else(|_| "[]".to_string());
 
     if new_amount <= 0.0 {
         return Err(DbError::Validation("Transaction amount must be greater than zero".into()));
@@ -377,8 +414,10 @@ pub fn update_transaction(
             payee = ?9,
             note = ?10,
             status = ?11,
-            payment_type = ?12
-         WHERE id = ?13",
+            payment_type = ?12,
+            warranty_in_month = ?13,
+            tag_ids = ?14
+         WHERE id = ?15",
         params![
             new_account_id,
             new_to_account_id,
@@ -392,6 +431,8 @@ pub fn update_transaction(
             new_note,
             new_status.as_str(),
             new_payment_type.as_str(),
+            new_warranty,
+            new_tag_ids_json,
             id
         ],
     )?;
@@ -530,4 +571,16 @@ pub fn delete_transactions_bulk(conn: &mut Connection, ids: &[String]) -> DbResu
 
     tx.commit()?;
     Ok(deleted_count)
+}
+
+pub fn list_payees(conn: &Connection) -> DbResult<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT payee FROM transactions WHERE payee IS NOT NULL AND TRIM(payee) != '' ORDER BY payee ASC LIMIT 200",
+    )?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut payees = Vec::new();
+    for r in rows {
+        payees.push(r?);
+    }
+    Ok(payees)
 }

@@ -187,7 +187,131 @@ pub fn run_migrations(conn: &mut Connection) -> DbResult<()> {
         tx.commit()?;
     }
 
+    // Migration 4: Add next_time to bills_subscriptions
+    if !applied.contains(&4) {
+        let tx = conn.transaction()?;
+        if !column_exists(&tx, "bills_subscriptions", "next_time")? {
+            tx.execute_batch("ALTER TABLE bills_subscriptions ADD COLUMN next_time TEXT;")?;
+        }
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+            params![4, "add_bill_next_time", Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
+    // Migration 5: Add currency to budgets, bills_subscriptions, debts; add account_id to debts
+    if !applied.contains(&5) {
+        let tx = conn.transaction()?;
+        if !column_exists(&tx, "budgets", "currency")? {
+            tx.execute_batch("ALTER TABLE budgets ADD COLUMN currency TEXT NOT NULL DEFAULT 'BDT';")?;
+        }
+        if !column_exists(&tx, "bills_subscriptions", "currency")? {
+            tx.execute_batch("ALTER TABLE bills_subscriptions ADD COLUMN currency TEXT NOT NULL DEFAULT 'BDT';")?;
+        }
+        if !column_exists(&tx, "debts", "currency")? {
+            tx.execute_batch("ALTER TABLE debts ADD COLUMN currency TEXT NOT NULL DEFAULT 'BDT';")?;
+        }
+        if !column_exists(&tx, "debts", "account_id")? {
+            tx.execute_batch("ALTER TABLE debts ADD COLUMN account_id TEXT;")?;
+        }
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+            params![5, "add_currency_and_debt_account", Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
+    // Migration 6: Add tags, goals, shopping_items tables and warranty_in_month + tag_ids to transactions
+    if !applied.contains(&6) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS tags (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                color TEXT NOT NULL DEFAULT '#10B981',
+                note TEXT,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS goals (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                target_amount REAL NOT NULL,
+                current_amount REAL NOT NULL DEFAULT 0.0,
+                currency TEXT NOT NULL DEFAULT 'BDT',
+                deadline TEXT,
+                color TEXT NOT NULL DEFAULT '#10B981',
+                icon TEXT NOT NULL DEFAULT 'Target',
+                note TEXT,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS shopping_items (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                quantity TEXT NOT NULL DEFAULT '1',
+                estimated_price REAL,
+                currency TEXT NOT NULL DEFAULT 'BDT',
+                category TEXT NOT NULL DEFAULT 'General',
+                note TEXT,
+                is_checked INTEGER NOT NULL DEFAULT 0,
+                priority TEXT NOT NULL DEFAULT 'normal',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );"
+        )?;
+        if !column_exists(&tx, "transactions", "warranty_in_month")? {
+            tx.execute_batch("ALTER TABLE transactions ADD COLUMN warranty_in_month INTEGER NOT NULL DEFAULT 0;")?;
+        }
+        if !column_exists(&tx, "transactions", "tag_ids")? {
+            tx.execute_batch("ALTER TABLE transactions ADD COLUMN tag_ids TEXT NOT NULL DEFAULT '[]';")?;
+        }
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+            params![6, "add_tags_goals_shopping_and_tx_fields", Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
+    // Migration 7: Add tag_ids to bills_subscriptions
+    if !applied.contains(&7) {
+        let tx = conn.transaction()?;
+        if !column_exists(&tx, "bills_subscriptions", "tag_ids")? {
+            tx.execute_batch("ALTER TABLE bills_subscriptions ADD COLUMN tag_ids TEXT NOT NULL DEFAULT '[]';")?;
+        }
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+            params![7, "add_bill_tag_ids", Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
+    // Migration 8: Add initial_balance to accounts
+    if !applied.contains(&8) {
+        let tx = conn.transaction()?;
+        if !column_exists(&tx, "accounts", "initial_balance")? {
+            tx.execute_batch("ALTER TABLE accounts ADD COLUMN initial_balance REAL NOT NULL DEFAULT 0.0;")?;
+        }
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+            params![8, "add_account_initial_balance", Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
     Ok(())
+}
+
+fn column_exists(conn: &Connection, table: &str, column: &str) -> DbResult<bool> {
+    let sql = format!("PRAGMA table_info({table})");
+    let mut stmt = conn.prepare(&sql)?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .any(|col| col == column);
+    Ok(exists)
 }
 
 pub fn seed_initial_data(conn: &Connection) -> DbResult<()> {
@@ -202,6 +326,10 @@ pub fn seed_initial_data(conn: &Connection) -> DbResult<()> {
         ("privacy_mode", "false"),
         ("date_format", "YYYY-MM-DD"),
         ("pin_enabled", "false"),
+        ("minimize_to_tray", "true"),
+        ("autostart_enabled", "false"),
+        ("auto_lock_timeout", "never"),
+        ("notifications_enabled", "true"),
     ];
 
     for (k, v) in default_settings {
@@ -265,8 +393,8 @@ pub fn seed_demo_data(conn: &Connection) -> DbResult<()> {
 
     for (id, name, acc_type, currency, balance, color, icon) in accounts {
         tx.execute(
-            "INSERT OR IGNORE INTO accounts (id, name, type, currency, balance, color, icon, is_archived, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?8)",
+            "INSERT OR IGNORE INTO accounts (id, name, type, currency, balance, initial_balance, color, icon, is_archived, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, 0, ?8, ?8)",
             params![id, name, acc_type, currency, balance, color, icon, now],
         )?;
     }
@@ -355,6 +483,38 @@ pub fn seed_demo_data(conn: &Connection) -> DbResult<()> {
         )?;
     }
 
+    // 6. Default Tags, Goals & Shopping Items
+    tx.execute(
+        "INSERT OR IGNORE INTO tags (id, name, color, note, status, created_at) VALUES (?1, ?2, ?3, ?4, 'active', ?5)",
+        params!["tag_essential", "Essential", "#10B981", "Must-have monthly expenses", now],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO tags (id, name, color, note, status, created_at) VALUES (?1, ?2, ?3, ?4, 'active', ?5)",
+        params!["tag_work", "Work", "#3B82F6", "Work & consulting related", now],
+    )?;
+
+    tx.execute(
+        "INSERT OR IGNORE INTO goals (id, name, target_amount, current_amount, currency, deadline, color, icon, note, status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', ?10, ?10)",
+        params!["goal_emergency", "6-Month Emergency Fund", 15000.0, 9500.0, curr_ref, format!("{}-12-31", &year_month[..4]), "#10B981", "Shield", "Safety net target", now],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO goals (id, name, target_amount, current_amount, currency, deadline, color, icon, note, status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', ?10, ?10)",
+        params!["goal_laptop", "MacBook Pro Upgrade", 2400.0, 1100.0, curr_ref, format!("{}-10-01", &year_month[..4]), "#3B82F6", "Laptop", "Workstation refresh", now],
+    )?;
+
+    tx.execute(
+        "INSERT OR IGNORE INTO shopping_items (id, title, quantity, estimated_price, currency, category, note, is_checked, priority, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 'high', ?8, ?8)",
+        params!["shop_1", "Organic Coffee Beans", "2 bags", 32.0, curr_ref, "Groceries", "Whole bean medium roast", now],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO shopping_items (id, title, quantity, estimated_price, currency, category, note, is_checked, priority, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 'normal', ?8, ?8)",
+        params!["shop_2", "USB-C Braided Cable", "1", 18.0, curr_ref, "Electronics", "2m 100W PD", now],
+    )?;
+
     tx.commit()?;
     Ok(())
 }
@@ -365,6 +525,9 @@ pub fn reset_and_seed_demo_data(conn: &Connection) -> DbResult<()> {
     conn.execute("DELETE FROM budgets", [])?;
     conn.execute("DELETE FROM bills_subscriptions", [])?;
     conn.execute("DELETE FROM debts", [])?;
+    conn.execute("DELETE FROM tags", [])?;
+    conn.execute("DELETE FROM goals", [])?;
+    conn.execute("DELETE FROM shopping_items", [])?;
     conn.execute("DELETE FROM accounts", [])?;
     conn.execute("DELETE FROM categories", [])?;
     conn.execute("PRAGMA foreign_keys = ON", [])?;

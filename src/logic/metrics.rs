@@ -1,8 +1,9 @@
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use crate::db::models::{Account, TransactionType, TransactionWithDetails};
+use crate::db::models::{Account, AccountType, TransactionType, TransactionWithDetails};
 use crate::logic::currency::convert_currency;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CashFlowSummary {
     pub income: f64,
     pub expense: f64,
@@ -10,7 +11,7 @@ pub struct CashFlowSummary {
     pub savings_rate: f64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CategorySpendingItem {
     pub category_id: String,
     pub category_name: String,
@@ -29,6 +30,37 @@ pub fn calculate_net_worth(accounts: &[Account], base_currency: &str) -> f64 {
         }
     }
     (sum * 100.0).round() / 100.0
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetWorthBreakdown {
+    pub net_worth: f64,
+    pub total_assets: f64,
+    pub total_liabilities: f64,
+}
+
+pub fn calculate_net_worth_breakdown(accounts: &[Account], base_currency: &str) -> NetWorthBreakdown {
+    let mut assets = 0.0;
+    let mut liabilities = 0.0;
+    for acc in accounts {
+        if acc.is_archived {
+            continue;
+        }
+        let val = convert_currency(acc.balance, &acc.currency, base_currency);
+        if matches!(acc.account_type, AccountType::CreditCard | AccountType::Loan) && val < 0.0 {
+            liabilities += val.abs();
+        } else if val < 0.0 {
+            liabilities += val.abs();
+        } else {
+            assets += val;
+        }
+    }
+    let net_worth = ((assets - liabilities) * 100.0).round() / 100.0;
+    NetWorthBreakdown {
+        net_worth,
+        total_assets: (assets * 100.0).round() / 100.0,
+        total_liabilities: (liabilities * 100.0).round() / 100.0,
+    }
 }
 
 /// Computes monthly cash flow metrics (income, expenses, net savings, savings rate) converted to `base_currency`.
@@ -132,7 +164,7 @@ pub fn calculate_category_breakdown(
     list
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WeeklyFlow {
     pub week_number: usize,
     pub label: String,
@@ -234,7 +266,7 @@ pub fn calculate_weekly_flow(
     result
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MonthlyTrend {
     pub month_name: String,
     pub month_prefix: String,
@@ -323,6 +355,7 @@ mod tests {
                 balance: 5200.0,
                 color: "".into(),
                 icon: "".into(),
+                initial_balance: 0.0,
                 is_archived: false,
                 created_at: "".into(),
                 updated_at: "".into(),
@@ -335,6 +368,7 @@ mod tests {
                 balance: -350.0,
                 color: "".into(),
                 icon: "".into(),
+                initial_balance: 0.0,
                 is_archived: false,
                 created_at: "".into(),
                 updated_at: "".into(),
@@ -347,6 +381,7 @@ mod tests {
                 balance: 2000.0,
                 color: "".into(),
                 icon: "".into(),
+                initial_balance: 0.0,
                 is_archived: true, // Should be excluded
                 created_at: "".into(),
                 updated_at: "".into(),
@@ -366,6 +401,7 @@ mod tests {
                 balance: 100.0,
                 color: "".into(),
                 icon: "".into(),
+                initial_balance: 0.0,
                 is_archived: false,
                 created_at: "".into(),
                 updated_at: "".into(),
@@ -378,6 +414,7 @@ mod tests {
                 balance: 100.0,
                 color: "".into(),
                 icon: "".into(),
+                initial_balance: 0.0,
                 is_archived: false,
                 created_at: "".into(),
                 updated_at: "".into(),
@@ -404,6 +441,8 @@ mod tests {
                     note: None,
                     status: TransactionStatus::Cleared,
                     payment_type: PaymentType::Transfer,
+                    warranty_in_month: 0,
+                    tag_ids: vec![],
                     created_at: "".into(),
                 },
                 category_name: Some("Salary".into()),
@@ -415,6 +454,7 @@ mod tests {
                 account_currency: None,
                 to_account_name: None,
                 to_account_currency: None,
+                tags: vec![],
             },
             TransactionWithDetails {
                 transaction: Transaction {
@@ -431,6 +471,8 @@ mod tests {
                     note: None,
                     status: TransactionStatus::Cleared,
                     payment_type: PaymentType::DebitCard,
+                    warranty_in_month: 0,
+                    tag_ids: vec![],
                     created_at: "".into(),
                 },
                 category_name: Some("Rent".into()),
@@ -442,6 +484,7 @@ mod tests {
                 account_currency: None,
                 to_account_name: None,
                 to_account_currency: None,
+                tags: vec![],
             },
         ];
 
@@ -471,6 +514,8 @@ mod tests {
                     note: None,
                     status: TransactionStatus::Cleared,
                     payment_type: PaymentType::Transfer,
+                    warranty_in_month: 0,
+                    tag_ids: vec![],
                     created_at: "".into(),
                 },
                 category_name: None,
@@ -482,6 +527,7 @@ mod tests {
                 account_currency: None,
                 to_account_name: None,
                 to_account_currency: None,
+                tags: vec![],
             },
             TransactionWithDetails {
                 transaction: Transaction {
@@ -498,6 +544,8 @@ mod tests {
                     note: None,
                     status: TransactionStatus::Cleared,
                     payment_type: PaymentType::Cash,
+                    warranty_in_month: 0,
+                    tag_ids: vec![],
                     created_at: "".into(),
                 },
                 category_name: None,
@@ -509,6 +557,7 @@ mod tests {
                 account_currency: None,
                 to_account_name: None,
                 to_account_currency: None,
+                tags: vec![],
             },
         ];
 
@@ -543,6 +592,8 @@ mod tests {
                     note: None,
                     status: TransactionStatus::Cleared,
                     payment_type: PaymentType::Transfer,
+                    warranty_in_month: 0,
+                    tag_ids: vec![],
                     created_at: "".into(),
                 },
                 category_name: None,
@@ -554,6 +605,7 @@ mod tests {
                 account_currency: None,
                 to_account_name: None,
                 to_account_currency: None,
+                tags: vec![],
             },
         ];
 

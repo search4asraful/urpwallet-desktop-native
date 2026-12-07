@@ -6,6 +6,9 @@ pub mod bills;
 pub mod debts;
 pub mod settings;
 pub mod export_import;
+pub mod tags;
+pub mod goals;
+pub mod shopping;
 
 pub use accounts::*;
 pub use categories::*;
@@ -15,3 +18,6 @@ pub use bills::*;
 pub use debts::*;
 pub use settings::*;
 pub use export_import::*;
+pub use tags::*;
+pub use goals::*;
+pub use shopping::*;
