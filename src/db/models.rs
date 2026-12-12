@@ -367,9 +367,18 @@ impl CreateTransactionInput {
     }
 }
 
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct UpdateTransactionInput {
     pub account_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub to_account_id: Option<Option<String>>,
     pub category_id: Option<Option<String>>,
     pub tx_type: Option<TransactionType>,

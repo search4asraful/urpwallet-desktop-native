@@ -69,13 +69,10 @@ pub fn create_transaction(
         return Err(DbError::Validation("Transaction amount must be greater than zero".into()));
     }
 
-    if input.tx_type == TransactionType::Transfer {
-        if input.to_account_id.is_none() {
-            return Err(DbError::Validation("Destination account is required for transfers".into()));
-        }
-        if input.to_account_id.as_deref() == Some(&input.account_id) {
-            return Err(DbError::Validation("Source and destination accounts cannot be identical".into()));
-        }
+    if input.tx_type == TransactionType::Transfer
+        && input.to_account_id.as_deref() == Some(&input.account_id)
+    {
+        return Err(DbError::Validation("Source and destination accounts cannot be identical".into()));
     }
 
     let id = input.id.unwrap_or_else(|| format!("tx_{}", &Uuid::new_v4().to_string()[..8]));
@@ -361,13 +358,10 @@ pub fn update_transaction(
         return Err(DbError::Validation("Transaction amount must be greater than zero".into()));
     }
 
-    if new_type == TransactionType::Transfer {
-        if new_to_account_id.is_none() {
-            return Err(DbError::Validation("Destination account is required for transfers".into()));
-        }
-        if new_to_account_id.as_deref() == Some(&new_account_id) {
-            return Err(DbError::Validation("Source and destination accounts cannot be identical".into()));
-        }
+    if new_type == TransactionType::Transfer
+        && new_to_account_id.as_deref() == Some(&new_account_id)
+    {
+        return Err(DbError::Validation("Source and destination accounts cannot be identical".into()));
     }
 
     let tx = conn.transaction()?;

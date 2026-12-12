@@ -93,10 +93,13 @@ export function openTransactionModal(state, refresh, initialType = 'expense', ex
   );
 
   const defaultCash = findDefaultCashAccount(activeAccounts);
+  const isExistingExternalTransfer = tx?.tx_type === 'transfer' && !tx?.to_account_id;
   const draft = {
     amount: tx ? String(tx.amount) : '',
     accountId: tx?.account_id || defaultCash?.id || '',
-    toAccountId: tx?.to_account_id || activeAccounts.find((a) => a.id !== (tx?.account_id || defaultCash?.id))?.id || '',
+    toAccountId: isExistingExternalTransfer
+      ? ''
+      : (tx?.to_account_id || activeAccounts.find((a) => a.id !== (tx?.account_id || defaultCash?.id))?.id || ''),
     categoryId: tx?.category_id || '',
     payee: tx?.payee || '',
     date: tx?.date || todayIso(),
@@ -124,6 +127,7 @@ export function openTransactionModal(state, refresh, initialType = 'expense', ex
 
   const ensureDistinctTransferAccounts = (prevFrom = null) => {
     if (txType !== 'transfer') return;
+    if (draft.toAccountId === '') return;
     if (!draft.toAccountId || draft.toAccountId === draft.accountId) {
       if (prevFrom && prevFrom !== draft.accountId && activeAccounts.some((a) => a.id === prevFrom)) {
         draft.toAccountId = prevFrom;
@@ -176,8 +180,9 @@ export function openTransactionModal(state, refresh, initialType = 'expense', ex
             txType === 'transfer'
               ? `<div class="tx-m-field">
                   <label class="tx-m-label">To Account</label>
-                  <select id="tx-to-account" class="select" required>
+                  <select id="tx-to-account" class="select">
                     ${toAccounts.map((a) => `<option value="${esc(a.id)}" ${draft.toAccountId === a.id ? 'selected' : ''}>${esc(a.name)} (${esc(a.currency)})</option>`).join('')}
+                    <option value="" ${draft.toAccountId === '' ? 'selected' : ''}>External / Outside Account</option>
                   </select>
                 </div>`
               : `<div class="tx-m-field">
@@ -200,8 +205,8 @@ export function openTransactionModal(state, refresh, initialType = 'expense', ex
           </div>
 
           <div class="tx-m-field">
-            <label class="tx-m-label">Payee / Merchant</label>
-            <input id="tx-payee" class="input" list="payee-suggestions" value="${esc(draft.payee)}" placeholder="e.g. Whole Foods" />
+            <label id="tx-payee-label" class="tx-m-label">${txType === 'transfer' && !draft.toAccountId ? 'Recipient / External Account' : 'Payee / Merchant'}</label>
+            <input id="tx-payee" class="input" list="payee-suggestions" value="${esc(draft.payee)}" placeholder="${txType === 'transfer' && !draft.toAccountId ? 'e.g. Friend, Family, Bank' : 'e.g. Whole Foods'}" />
             <datalist id="payee-suggestions">
               ${(state.payees || []).map((p) => `<option value="${esc(p)}">`).join('')}
             </datalist>
@@ -297,6 +302,11 @@ export function openTransactionModal(state, refresh, initialType = 'expense', ex
       toAccEl.onchange = (e) => {
         syncDraftFromDom();
         draft.toAccountId = e.target.value;
+        const isExt = !draft.toAccountId;
+        const lbl = document.getElementById('tx-payee-label');
+        const payeeInp = document.getElementById('tx-payee');
+        if (lbl) lbl.textContent = isExt ? 'Recipient / External Account' : 'Payee / Merchant';
+        if (payeeInp) payeeInp.placeholder = isExt ? 'e.g. Friend, Family, Bank' : 'e.g. Whole Foods';
       };
     }
 
@@ -354,8 +364,9 @@ export function openTransactionModal(state, refresh, initialType = 'expense', ex
         return;
       }
       const account_id = document.getElementById('tx-account').value;
-      const to_account_id = txType === 'transfer' ? document.getElementById('tx-to-account').value : null;
-      if (txType === 'transfer' && account_id === to_account_id) {
+      const rawToAccountId = txType === 'transfer' ? document.getElementById('tx-to-account').value : '';
+      const to_account_id = txType === 'transfer' ? (rawToAccountId || null) : null;
+      if (txType === 'transfer' && to_account_id && account_id === to_account_id) {
         toast('Source and destination accounts must be different', 'error');
         return;
       }

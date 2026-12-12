@@ -36,12 +36,12 @@ function txRowHtml(item, state, selectable = false, selectedSet = null) {
   const isInc = tx.tx_type === 'income';
   const sign = isExp ? '-' : isInc ? '+' : '⇄ ';
   const color = isExp ? 'var(--danger)' : isInc ? 'var(--primary)' : 'var(--info)';
-  const title = tx.payee || item.category_name || (tx.tx_type === 'transfer' ? 'Account Transfer' : 'Transaction');
+  const title = tx.payee || item.category_name || (tx.tx_type === 'transfer' ? (tx.to_account_id ? 'Account Transfer' : 'External Transfer') : 'Transaction');
   const subParts = [
     formatDate(tx.date, dateFmt),
     tx.time || '',
     item.account_name || '',
-    tx.tx_type === 'transfer' && item.to_account_name ? `→ ${item.to_account_name}` : '',
+    tx.tx_type === 'transfer' ? `→ ${item.to_account_name || 'External'}` : '',
     item.category_name || '',
   ].filter(Boolean);
 
@@ -504,7 +504,7 @@ export function renderDashboard(root, state, ctx) {
                       const isInc = tx.tx_type === 'income';
                       const sign = isExp ? '- ' : isInc ? '+ ' : '⇄ ';
                       const color = isExp ? 'var(--danger)' : isInc ? 'var(--primary)' : 'var(--info)';
-                      const title = tx.payee || item.category_name || (tx.tx_type === 'transfer' ? 'Account Transfer' : 'Transaction');
+                      const title = tx.payee || item.category_name || (tx.tx_type === 'transfer' ? (tx.to_account_id ? 'Account Transfer' : 'External Transfer') : 'Transaction');
                       const iconBg = item.category_color || (isExp ? '#F43F5E' : isInc ? '#14B8A6' : '#38BDF8');
                       const txIconName = isExp ? 'arrowUpRight' : isInc ? 'arrowDownLeft' : 'arrowLeftRight';
                       return `
@@ -989,7 +989,7 @@ export async function renderTransactions(root, state, ctx) {
                           const isInc = tx.tx_type === 'income';
                           const sign = isExp ? '- ' : isInc ? '+ ' : '⇄ ';
                           const color = isExp ? 'var(--danger)' : isInc ? 'var(--primary)' : 'var(--info)';
-                          const title = tx.payee || it.category_name || (tx.tx_type === 'transfer' ? 'Account Transfer' : 'Transaction');
+                          const title = tx.payee || it.category_name || (tx.tx_type === 'transfer' ? (tx.to_account_id ? 'Account Transfer' : 'External Transfer') : 'Transaction');
                           const iconBg = it.category_color || (isExp ? '#F43F5E' : isInc ? '#14B8A6' : '#38BDF8');
                           const txIconName = isExp ? 'arrowUpRight' : isInc ? 'arrowDownLeft' : 'arrowLeftRight';
 
@@ -1012,7 +1012,7 @@ export async function renderTransactions(root, state, ctx) {
 
                               <div class="tx-col-meta">
                                 <div class="tx-row-account">
-                                  ${esc(it.account_name || '')}${tx.tx_type === 'transfer' && it.to_account_name ? ` <span class="muted">→</span> ${esc(it.to_account_name)}` : ''}
+                                  ${esc(it.account_name || '')}${tx.tx_type === 'transfer' ? ` <span class="muted">→</span> ${esc(it.to_account_name || 'External')}` : ''}
                                 </div>
                                 ${
                                   tx.warranty_in_month > 0 || (it.tags && it.tags.length > 0)
