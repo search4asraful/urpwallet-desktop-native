@@ -288,6 +288,49 @@ export function enhanceTimePickers(container = document) {
       pop.className = 'urp-popover urp-clock-pop';
       document.body.appendChild(pop);
 
+      let dragging = false;
+
+      const pickFromPointer = (ev) => {
+        const svgEl = pop.querySelector('#clk-svg');
+        if (!svgEl) return;
+        const rect = svgEl.getBoundingClientRect();
+        const dx = ev.clientX - (rect.left + rect.width / 2);
+        const dy = ev.clientY - (rect.top + rect.height / 2);
+        if (Math.hypot(dx, dy) < 16) return;
+        let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+        if (deg < 0) deg += 360;
+        if (mode === 'hour') {
+          const h = Math.round(deg / 30) % 12;
+          const nextHour = h === 0 ? 12 : h;
+          if (nextHour === hour12) return;
+          hour12 = nextHour;
+        } else {
+          const nextMinute = Math.round(deg / 6) % 60;
+          if (nextMinute === minute) return;
+          minute = nextMinute;
+        }
+        renderClock();
+      };
+
+      const onWindowPointerMove = (ev) => {
+        if (!dragging) return;
+        ev.preventDefault();
+        pickFromPointer(ev);
+      };
+
+      const onWindowPointerUp = () => {
+        if (!dragging) return;
+        dragging = false;
+        if (mode === 'hour') {
+          mode = 'minute';
+          renderClock();
+        }
+      };
+
+      window.addEventListener('pointermove', onWindowPointerMove);
+      window.addEventListener('pointerup', onWindowPointerUp);
+      window.addEventListener('pointercancel', onWindowPointerUp);
+
       const renderClock = () => {
         const size = 216;
         const cx = 108;
@@ -302,6 +345,11 @@ export function enhanceTimePickers(container = document) {
         const numbers = mode === 'hour'
           ? [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
           : [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
+
+        const exactMarker = mode === 'minute' && minute % 5 !== 0
+          ? `<circle cx="${handX.toFixed(1)}" cy="${handY.toFixed(1)}" r="10" fill="var(--primary)" opacity="0.9" />
+             <circle cx="${handX.toFixed(1)}" cy="${handY.toFixed(1)}" r="3" fill="#022c22" />`
+          : '';
 
         const numsHtml = numbers
           .map((n, idx) => {
@@ -333,10 +381,11 @@ export function enhanceTimePickers(container = document) {
             </div>
           </div>
           <div style="display:flex;justify-content:center;padding:8px 0;">
-            <svg id="clk-svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="touch-action:none;user-select:none;">
+            <svg id="clk-svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="touch-action:none;user-select:none;cursor:pointer;">
               <circle cx="${cx}" cy="${cy}" r="98" fill="var(--bg-elevated)" stroke="var(--border)" stroke-width="1" />
               <line x1="${cx}" y1="${cy}" x2="${handX.toFixed(1)}" y2="${handY.toFixed(1)}" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round" />
               <circle cx="${cx}" cy="${cy}" r="4" fill="var(--primary)" />
+              ${exactMarker}
               ${numsHtml}
             </svg>
           </div>
@@ -352,31 +401,12 @@ export function enhanceTimePickers(container = document) {
         pop.querySelector('#clk-pm').onclick = () => { isPm = true; renderClock(); };
 
         const svgEl = pop.querySelector('#clk-svg');
-        const pickFromPointer = (ev, commitModeSwitch) => {
-          const rect = svgEl.getBoundingClientRect();
-          const dx = ev.clientX - (rect.left + rect.width / 2);
-          const dy = ev.clientY - (rect.top + rect.height / 2);
-          let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
-          if (deg < 0) deg += 360;
-          if (mode === 'hour') {
-            const h = Math.round(deg / 30) % 12;
-            hour12 = h === 0 ? 12 : h;
-            if (commitModeSwitch) mode = 'minute';
-          } else {
-            minute = Math.round(deg / 6) % 60;
-          }
-          renderClock();
-        };
-
-        let dragging = false;
-        svgEl.onmousedown = (ev) => { dragging = true; pickFromPointer(ev, false); };
-        svgEl.onmousemove = (ev) => { if (dragging) pickFromPointer(ev, false); };
-        window.addEventListener('mouseup', () => {
-          if (dragging) {
-            dragging = false;
-            if (mode === 'hour') { mode = 'minute'; renderClock(); }
-          }
-        }, { once: true });
+        svgEl.addEventListener('pointerdown', (ev) => {
+          if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+          ev.preventDefault();
+          dragging = true;
+          pickFromPointer(ev);
+        });
 
         pop.querySelector('#clk-now').onclick = () => {
           const d = new Date();
@@ -400,6 +430,10 @@ export function enhanceTimePickers(container = document) {
       positionPopover(btn, pop, 260);
 
       activePopoverCleanup = () => {
+        dragging = false;
+        window.removeEventListener('pointermove', onWindowPointerMove);
+        window.removeEventListener('pointerup', onWindowPointerUp);
+        window.removeEventListener('pointercancel', onWindowPointerUp);
         btn.classList.remove('open');
         pop.remove();
       };
