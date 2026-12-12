@@ -28,6 +28,21 @@ import {
   todayIso,
 } from './utils.js';
 
+function debtTxBadgeHtml(item) {
+  const tx = item?.transaction;
+  if (!tx?.debt_id) return '';
+  const isLoan = item.debt_type === 'loan_owed_to_me';
+  const isDebt = item.debt_type === 'debt_i_owe';
+  const isRepayment = tx.debt_role === 'repayment';
+  const baseLabel = isLoan ? 'Loan' : isDebt ? 'Debt' : 'Debt / Loan';
+  const label = isRepayment ? `${baseLabel} Repayment` : baseLabel;
+  const cls = isLoan ? 'badge-purple' : isDebt ? 'badge-warning' : 'badge-purple';
+  const titleText = item.debt_person_name
+    ? `Linked to ${baseLabel}: ${item.debt_person_name}`
+    : `Linked to ${baseLabel}`;
+  return `<span class="badge ${cls}" title="${esc(titleText)}">${esc(label)}</span>`;
+}
+
 function txRowHtml(item, state, selectable = false, selectedSet = null) {
   const tx = item.transaction;
   const privacy = state.privacyMode;
@@ -63,6 +78,7 @@ function txRowHtml(item, state, selectable = false, selectedSet = null) {
           <div class="row-title">${esc(title)}</div>
           <div class="row-sub">
             ${esc(subParts.join(' • '))}
+            ${tx.debt_id ? `<span style="margin-left:6px;display:inline-flex;vertical-align:middle;">${debtTxBadgeHtml(item)}</span>` : ''}
             ${tx.warranty_in_month > 0 ? `<span class="badge badge-info" style="margin-left:6px;">${tx.warranty_in_month}m warranty</span>` : ''}
             ${(item.tags || []).map((t) => `<span class="tag-chip" style="margin-left:4px;"><span class="tag-dot" style="background:${esc(t.color)}"></span>${esc(t.name)}</span>`).join('')}
           </div>
@@ -1015,8 +1031,9 @@ export async function renderTransactions(root, state, ctx) {
                                   ${esc(it.account_name || '')}${tx.tx_type === 'transfer' ? ` <span class="muted">→</span> ${esc(it.to_account_name || 'External')}` : ''}
                                 </div>
                                 ${
-                                  tx.warranty_in_month > 0 || (it.tags && it.tags.length > 0)
+                                  tx.debt_id || tx.warranty_in_month > 0 || (it.tags && it.tags.length > 0)
                                     ? `<div class="tx-row-tags">
+                                        ${debtTxBadgeHtml(it)}
                                         ${tx.warranty_in_month > 0 ? `<span class="badge badge-info">${tx.warranty_in_month}m warranty</span>` : ''}
                                         ${(it.tags || []).map((t) => `<span class="tag-chip"><span class="tag-dot" style="background:${esc(t.color)}"></span>${esc(t.name)}</span>`).join('')}
                                       </div>`

@@ -152,6 +152,23 @@ export function openTransactionModal(state, refresh, initialType = 'expense', ex
         <button class="topbar-icon-btn" id="m-close" title="Close">${icon('close')}</button>
       </div>
 
+      ${
+        tx?.debt_id
+          ? (() => {
+              const isLoan = existing.debt_type === 'loan_owed_to_me';
+              const isDebt = existing.debt_type === 'debt_i_owe';
+              const baseLabel = isLoan ? 'Loan' : isDebt ? 'Debt' : 'Debt / Loan';
+              const roleLabel = tx.debt_role === 'repayment' ? 'repayment' : 'principal';
+              const cls = isLoan ? 'badge-purple' : isDebt ? 'badge-warning' : 'badge-purple';
+              const person = existing.debt_person_name ? ` (${esc(existing.debt_person_name)})` : '';
+              return `<div style="display:flex;align-items:center;gap:8px;padding:8px 12px;margin-bottom:10px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border);font-size:12px;">
+                <span class="badge ${cls}">${esc(tx.debt_role === 'repayment' ? `${baseLabel} Repayment` : baseLabel)}</span>
+                <span class="muted">Linked ${roleLabel}${person} — editing will update the debt/loan record.</span>
+              </div>`;
+            })()
+          : ''
+      }
+
       <div class="tx-m-type-bar" role="tablist">
         <button type="button" class="tx-m-type-btn is-expense ${txType === 'expense' ? 'active' : ''}" data-type="expense">Expense</button>
         <button type="button" class="tx-m-type-btn is-income ${txType === 'income' ? 'active' : ''}" data-type="income">Income</button>
@@ -1036,6 +1053,7 @@ export function openRepayDebtModal(state, refresh, debt) {
       <div class="form-group full">
         <label class="form-label">Payment Amount (Remaining: ${esc(formatMoney(remaining, debt.currency, false))})</label>
         <input id="r-amt" class="input tnum" type="number" step="0.01" required value="${remaining.toFixed(2)}" />
+        <div id="r-overpay-warn" style="display:none;margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--warning-soft);color:var(--warning);border:1px solid var(--warning);font-size:12px;line-height:1.4;"></div>
       </div>
       <div class="form-group full">
         <label class="form-label">Account (optional — updates balance)</label>
@@ -1050,12 +1068,26 @@ export function openRepayDebtModal(state, refresh, debt) {
       </div>
     </form>
   `);
-  document.getElementById('m-close').onclick = closeModal;
-  document.getElementById('m-cancel').onclick = closeModal;
-  document.getElementById('repay-form').onsubmit = async (e) => {
-    e.preventDefault();
-    const amount = parseFloat(document.getElementById('r-amt').value);
-    const accountId = document.getElementById('r-acc').value || null;
+  const amtInput = document.getElementById('r-amt');
+  const overpayWarn = document.getElementById('r-overpay-warn');
+  const isLoan = debt.debt_type === 'loan_owed_to_me';
+  const kindLabel = isLoan ? 'loan' : 'debt';
+
+  const updateOverpayWarning = () => {
+    const val = parseFloat(amtInput.value);
+    const overBy = val - remaining;
+    if (Number.isFinite(val) && overBy > 0.005) {
+      overpayWarn.textContent = `Over-repayment: this exceeds the remaining ${kindLabel} balance (${formatMoney(remaining, debt.currency, false)}) by ${formatMoney(overBy, debt.currency, false)}.`;
+      overpayWarn.style.display = 'block';
+    } else {
+      overpayWarn.style.display = 'none';
+      overpayWarn.textContent = '';
+    }
+  };
+  amtInput.addEventListener('input', updateOverpayWarning);
+  updateOverpayWarning();
+
+  const submitPayment = async (amount, accountId) => {
     try {
       await invoke('record_debt_payment', { id: debt.id, amount, accountId });
       toast('Payment recorded', 'success');
@@ -1064,6 +1096,30 @@ export function openRepayDebtModal(state, refresh, debt) {
     } catch (err) {
       toast(String(err), 'error');
     }
+  };
+
+  document.getElementById('m-close').onclick = closeModal;
+  document.getElementById('m-cancel').onclick = closeModal;
+  document.getElementById('repay-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const amount = parseFloat(amtInput.value);
+    const accountId = document.getElementById('r-acc').value || null;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      toast('Enter a valid amount', 'error');
+      return;
+    }
+    const overBy = amount - remaining;
+    if (overBy > 0.005) {
+      openConfirmModal({
+        title: 'Over-Repayment Warning',
+        message: `You are recording ${formatMoney(amount, debt.currency, false)}, which is ${formatMoney(overBy, debt.currency, false)} more than the remaining ${kindLabel} amount of ${formatMoney(remaining, debt.currency, false)}. Total ${kindLabel} is ${formatMoney(debt.amount, debt.currency, false)}. Continue anyway?`,
+        confirmLabel: 'Record Anyway',
+        danger: false,
+        onConfirm: () => submitPayment(amount, accountId),
+      });
+      return;
+    }
+    await submitPayment(amount, accountId);
   };
 }
 

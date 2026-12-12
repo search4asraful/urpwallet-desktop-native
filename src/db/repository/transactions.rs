@@ -40,6 +40,8 @@ pub fn map_transaction_row(row: &rusqlite::Row) -> rusqlite::Result<Transaction>
         payment_type,
         warranty_in_month: row.get("warranty_in_month").unwrap_or(0),
         tag_ids,
+        debt_id: row.get("debt_id").unwrap_or(None),
+        debt_role: row.get("debt_role").unwrap_or(None),
         created_at: row.get("created_at")?,
     })
 }
@@ -57,6 +59,8 @@ pub fn map_transaction_with_details_row(row: &rusqlite::Row) -> rusqlite::Result
         account_currency: row.get("account_currency")?,
         to_account_name: row.get("to_account_name")?,
         to_account_currency: row.get("to_account_currency")?,
+        debt_type: row.get("debt_type").unwrap_or(None),
+        debt_person_name: row.get("debt_person_name").unwrap_or(None),
         tags: Vec::new(),
     })
 }
@@ -104,8 +108,8 @@ pub fn create_transaction(
     tx.execute(
         "INSERT INTO transactions (
             id, account_id, to_account_id, category_id, type, amount, currency,
-            date, time, payee, note, status, payment_type, warranty_in_month, tag_ids, created_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            date, time, payee, note, status, payment_type, warranty_in_month, tag_ids, debt_id, debt_role, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             id,
             input.account_id,
@@ -122,6 +126,8 @@ pub fn create_transaction(
             payment_type.as_str(),
             warranty,
             tag_ids_json,
+            input.debt_id,
+            input.debt_role,
             now
         ],
     )?;
@@ -176,14 +182,17 @@ pub fn get_transaction(conn: &Connection, id: &str) -> DbResult<TransactionWithD
     let sql = "
         SELECT 
             t.id, t.account_id, t.to_account_id, t.category_id, t.type, t.amount, t.currency,
-            t.date, t.time, t.payee, t.note, t.status, t.payment_type, t.warranty_in_month, t.tag_ids, t.created_at,
+            t.date, t.time, t.payee, t.note, t.status, t.payment_type, t.warranty_in_month, t.tag_ids,
+            t.debt_id, t.debt_role, t.created_at,
             c.name as category_name, c.icon as category_icon, c.color as category_color,
             a.name as account_name, a.color as account_color, a.icon as account_icon, a.currency as account_currency,
-            a2.name as to_account_name, a2.currency as to_account_currency
+            a2.name as to_account_name, a2.currency as to_account_currency,
+            d.type as debt_type, d.person_name as debt_person_name
         FROM transactions t
         LEFT JOIN categories c ON t.category_id = c.id
         LEFT JOIN accounts a ON t.account_id = a.id
         LEFT JOIN accounts a2 ON t.to_account_id = a2.id
+        LEFT JOIN debts d ON t.debt_id = d.id
         WHERE t.id = ?1
     ";
 
@@ -266,14 +275,17 @@ pub fn list_transactions(
     let sql = format!(
         "SELECT 
             t.id, t.account_id, t.to_account_id, t.category_id, t.type, t.amount, t.currency,
-            t.date, t.time, t.payee, t.note, t.status, t.payment_type, t.warranty_in_month, t.tag_ids, t.created_at,
+            t.date, t.time, t.payee, t.note, t.status, t.payment_type, t.warranty_in_month, t.tag_ids,
+            t.debt_id, t.debt_role, t.created_at,
             c.name as category_name, c.icon as category_icon, c.color as category_color,
             a.name as account_name, a.color as account_color, a.icon as account_icon, a.currency as account_currency,
-            a2.name as to_account_name, a2.currency as to_account_currency
+            a2.name as to_account_name, a2.currency as to_account_currency,
+            d.type as debt_type, d.person_name as debt_person_name
         FROM transactions t
         LEFT JOIN categories c ON t.category_id = c.id
         LEFT JOIN accounts a ON t.account_id = a.id
         LEFT JOIN accounts a2 ON t.to_account_id = a2.id
+        LEFT JOIN debts d ON t.debt_id = d.id
         {where_clause}
         ORDER BY t.date DESC, t.time DESC, t.created_at DESC
         LIMIT ? OFFSET ?"
@@ -459,6 +471,52 @@ pub fn update_transaction(
         }
     }
 
+    // 4. Sync linked debt/loan if this transaction was auto-created from a debt
+    if let Some(ref debt_id) = old_tx.debt_id {
+        let debt_row: Option<(f64, f64, String)> = tx
+            .query_row(
+                "SELECT amount, settled_amount, person_name FROM debts WHERE id = ?1",
+                params![debt_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+
+        if let Some((debt_amount, debt_settled, debt_person)) = debt_row {
+            match old_tx.debt_role.as_deref() {
+                Some("principal") => {
+                    let updated_person = new_payee
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&debt_person)
+                        .to_string();
+                    let updated_status = if debt_settled >= new_amount {
+                        "settled"
+                    } else {
+                        "active"
+                    };
+                    tx.execute(
+                        "UPDATE debts SET amount = ?1, person_name = ?2, account_id = ?3, status = ?4 WHERE id = ?5",
+                        params![new_amount, updated_person, new_account_id, updated_status, debt_id],
+                    )?;
+                }
+                Some("repayment") => {
+                    let new_settled = (debt_settled - old_tx.amount + new_amount).max(0.0);
+                    let updated_status = if new_settled >= debt_amount {
+                        "settled"
+                    } else {
+                        "active"
+                    };
+                    tx.execute(
+                        "UPDATE debts SET settled_amount = ?1, status = ?2 WHERE id = ?3",
+                        params![new_settled, updated_status, debt_id],
+                    )?;
+                }
+                _ => {}
+            }
+        }
+    }
+
     tx.commit()?;
 
     get_transaction(conn, id)
@@ -498,6 +556,31 @@ pub fn delete_transaction(conn: &mut Connection, id: &str) -> DbResult<()> {
         }
     }
 
+    // Revert linked debt repayment if applicable
+    if let Some(ref debt_id) = old_tx.debt_id {
+        if old_tx.debt_role.as_deref() == Some("repayment") {
+            let debt_row: Option<(f64, f64)> = tx
+                .query_row(
+                    "SELECT amount, settled_amount FROM debts WHERE id = ?1",
+                    params![debt_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            if let Some((debt_amount, debt_settled)) = debt_row {
+                let new_settled = (debt_settled - old_tx.amount).max(0.0);
+                let updated_status = if new_settled >= debt_amount {
+                    "settled"
+                } else {
+                    "active"
+                };
+                tx.execute(
+                    "UPDATE debts SET settled_amount = ?1, status = ?2 WHERE id = ?3",
+                    params![new_settled, updated_status, debt_id],
+                )?;
+            }
+        }
+    }
+
     tx.execute("DELETE FROM transactions WHERE id = ?1", params![id])?;
 
     tx.commit()?;
@@ -515,7 +598,7 @@ pub fn delete_transactions_bulk(conn: &mut Connection, ids: &[String]) -> DbResu
 
     for id in ids {
         let old_tx_opt = tx.query_row(
-            "SELECT account_id, to_account_id, type, amount FROM transactions WHERE id = ?1",
+            "SELECT account_id, to_account_id, type, amount, debt_id, debt_role FROM transactions WHERE id = ?1",
             params![id],
             |row| {
                 let tx_type_str: String = row.get(2)?;
@@ -525,11 +608,13 @@ pub fn delete_transactions_bulk(conn: &mut Connection, ids: &[String]) -> DbResu
                     row.get::<_, Option<String>>(1)?,
                     tx_type,
                     row.get::<_, f64>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
                 ))
             },
         ).optional()?;
 
-        let Some((account_id, to_account_id, tx_type, amount)) = old_tx_opt else { continue };
+        let Some((account_id, to_account_id, tx_type, amount, debt_id, debt_role)) = old_tx_opt else { continue };
 
         // Revert balances
         match tx_type {
@@ -554,6 +639,30 @@ pub fn delete_transactions_bulk(conn: &mut Connection, ids: &[String]) -> DbResu
                     tx.execute(
                         "UPDATE accounts SET balance = balance - ?1, updated_at = ?2 WHERE id = ?3",
                         params![amount, now, to_id],
+                    )?;
+                }
+            }
+        }
+
+        if let Some(ref debt_id) = debt_id {
+            if debt_role.as_deref() == Some("repayment") {
+                let debt_row: Option<(f64, f64)> = tx
+                    .query_row(
+                        "SELECT amount, settled_amount FROM debts WHERE id = ?1",
+                        params![debt_id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                if let Some((debt_amount, debt_settled)) = debt_row {
+                    let new_settled = (debt_settled - amount).max(0.0);
+                    let updated_status = if new_settled >= debt_amount {
+                        "settled"
+                    } else {
+                        "active"
+                    };
+                    tx.execute(
+                        "UPDATE debts SET settled_amount = ?1, status = ?2 WHERE id = ?3",
+                        params![new_settled, updated_status, debt_id],
                     )?;
                 }
             }

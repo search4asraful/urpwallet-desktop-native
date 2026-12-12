@@ -23,7 +23,8 @@ pub fn export_full_backup(conn: &Connection) -> DbResult<FullBackupData> {
 
     let mut stmt = conn.prepare(
         "SELECT id, account_id, to_account_id, category_id, type, amount, currency,
-                date, time, payee, note, status, payment_type, warranty_in_month, tag_ids, created_at
+                date, time, payee, note, status, payment_type, warranty_in_month, tag_ids,
+                debt_id, debt_role, created_at
          FROM transactions ORDER BY date DESC, time DESC, created_at DESC",
     )?;
     let tx_rows = stmt.query_map([], map_transaction_row)?;
@@ -170,8 +171,9 @@ pub fn import_full_backup(conn: &mut Connection, backup: &FullBackupData) -> DbR
         tx.execute(
             "INSERT INTO transactions (
                 id, account_id, to_account_id, category_id, type, amount, currency,
-                date, time, payee, note, status, payment_type, warranty_in_month, tag_ids, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                date, time, payee, note, status, payment_type, warranty_in_month, tag_ids,
+                debt_id, debt_role, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             params![
                 t.id,
                 t.account_id,
@@ -188,6 +190,8 @@ pub fn import_full_backup(conn: &mut Connection, backup: &FullBackupData) -> DbR
                 t.payment_type.as_str(),
                 t.warranty_in_month,
                 tag_ids_json,
+                t.debt_id,
+                t.debt_role,
                 t.created_at
             ],
         )?;

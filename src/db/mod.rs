@@ -561,6 +561,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         });
 
         assert!(res.is_err(), "Expected foreign key violation for non-existent account");
@@ -661,6 +663,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         // Category deletion must fail because transaction references it
@@ -711,6 +715,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         assert_eq!(db.get_account(&acc1.id).unwrap().balance, 750.0);
@@ -732,6 +738,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         assert_eq!(db.get_account(&acc1.id).unwrap().balance, 600.0);
@@ -782,6 +790,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         let tx2 = db.create_transaction(CreateTransactionInput {
@@ -800,6 +810,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         // After tx1 (-100) and tx2 (+250), balance = 1150
@@ -877,6 +889,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         // Transaction 2: Income
@@ -896,6 +910,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         // Transaction 3: Transfer Bank -> Cash
@@ -915,6 +931,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         // Filter: Expense only
@@ -1122,6 +1140,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         db.create_transaction(CreateTransactionInput {
@@ -1140,6 +1160,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         let progress = db.list_budgets_with_progress(Some("USD")).unwrap();
@@ -1223,6 +1245,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         // Tx 2 in cat2 (Dining Out): $50 -> SHOULD BE TRACKED
@@ -1242,6 +1266,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         // Tx 3 in cat_other (Electronics): $200 -> SHOULD NOT BE TRACKED BY THIS BUDGET
@@ -1261,6 +1287,8 @@ mod tests {
             payment_type: None,
             warranty_in_month: None,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
 
         let progress = db.list_budgets_with_progress(Some("USD")).unwrap();
@@ -1439,6 +1467,8 @@ mod tests {
             payment_type: Some(PaymentType::MobilePayment),
             warranty_in_month: Some(12),
             tag_ids: vec![tag.id.clone()],
+            debt_id: None,
+            debt_role: None,
         }).unwrap();
         assert_eq!(tx.tags.len(), 1);
         assert_eq!(tx.transaction.warranty_in_month, 12);
@@ -1507,5 +1537,93 @@ mod tests {
         let recorded = db.process_due_auto_bills().unwrap();
         assert_eq!(recorded.len(), 1);
         assert!(recorded[0].occurrences >= 2);
+    }
+
+    #[test]
+    fn test_debt_transaction_link_and_sync() {
+        let db = Database::open_in_memory().unwrap();
+        let acc = db.create_account(CreateAccountInput {
+            id: None,
+            name: "Main".into(),
+            account_type: AccountType::Bank,
+            currency: Some("BDT".into()),
+            balance: Some(1000.0),
+            initial_balance: None,
+            color: None,
+            icon: None,
+        }).unwrap();
+
+        // 1. Create loan with linked account -> creates principal transaction
+        let debt = db.create_debt(CreateDebtInput {
+            id: None,
+            debt_type: DebtType::LoanOwedToMe,
+            person_name: "Alex".into(),
+            amount: 300.0,
+            currency: Some("BDT".into()),
+            account_id: Some(acc.id.clone()),
+            settled_amount: None,
+            due_date: None,
+            notes: None,
+        }).unwrap();
+
+        let txs = db.list_transactions(&TransactionFilter::default()).unwrap();
+        assert_eq!(txs.len(), 1);
+        let principal = &txs[0];
+        assert_eq!(principal.transaction.debt_id.as_deref(), Some(debt.id.as_str()));
+        assert_eq!(principal.transaction.debt_role.as_deref(), Some("principal"));
+        assert_eq!(principal.debt_type.as_deref(), Some("loan_owed_to_me"));
+        assert_eq!(principal.debt_person_name.as_deref(), Some("Alex"));
+
+        // 2. Edit principal transaction -> debt amount & person_name update
+        db.update_transaction(
+            &principal.transaction.id,
+            UpdateTransactionInput {
+                amount: Some(400.0),
+                payee: Some(Some("Alexander".into())),
+                ..Default::default()
+            },
+        ).unwrap();
+
+        let debt_after_edit = db.get_debt(&debt.id).unwrap();
+        assert_eq!(debt_after_edit.amount, 400.0);
+        assert_eq!(debt_after_edit.person_name, "Alexander");
+        assert_eq!(debt_after_edit.status, DebtStatus::Active);
+
+        // 3. Record repayment with linked account -> creates repayment transaction
+        let debt_paid = db.record_debt_payment(&debt.id, 150.0, Some(&acc.id)).unwrap();
+        assert_eq!(debt_paid.settled_amount, 150.0);
+        assert_eq!(debt_paid.status, DebtStatus::Active);
+
+        let txs_after_pay = db.list_transactions(&TransactionFilter::default()).unwrap();
+        let repay_tx = txs_after_pay
+            .iter()
+            .find(|t| t.transaction.debt_role.as_deref() == Some("repayment"))
+            .expect("repayment transaction should exist");
+        assert_eq!(repay_tx.transaction.debt_id.as_deref(), Some(debt.id.as_str()));
+
+        // 4. Edit repayment amount up to full amount -> debt becomes settled
+        db.update_transaction(
+            &repay_tx.transaction.id,
+            UpdateTransactionInput {
+                amount: Some(400.0),
+                ..Default::default()
+            },
+        ).unwrap();
+
+        let debt_settled = db.get_debt(&debt.id).unwrap();
+        assert_eq!(debt_settled.settled_amount, 400.0);
+        assert_eq!(debt_settled.status, DebtStatus::Settled);
+
+        // 5. Delete repayment transaction -> debt settled_amount reverts & status becomes active
+        db.delete_transaction(&repay_tx.transaction.id).unwrap();
+        let debt_reverted = db.get_debt(&debt.id).unwrap();
+        assert_eq!(debt_reverted.settled_amount, 0.0);
+        assert_eq!(debt_reverted.status, DebtStatus::Active);
+
+        // 6. Delete debt -> principal transaction is unlinked (not dangling)
+        db.delete_debt(&debt.id).unwrap();
+        let principal_after_del = db.get_transaction(&principal.transaction.id).unwrap();
+        assert_eq!(principal_after_del.transaction.debt_id, None);
+        assert_eq!(principal_after_del.transaction.debt_role, None);
     }
 }

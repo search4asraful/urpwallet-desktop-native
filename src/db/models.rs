@@ -303,6 +303,10 @@ pub struct Transaction {
     pub warranty_in_month: i32,
     #[serde(default)]
     pub tag_ids: Vec<String>,
+    #[serde(default)]
+    pub debt_id: Option<String>,
+    #[serde(default)]
+    pub debt_role: Option<String>,
     pub created_at: String,
 }
 
@@ -331,6 +335,10 @@ pub struct TransactionWithDetails {
     pub to_account_name: Option<String>,
     pub to_account_currency: Option<String>,
     #[serde(default)]
+    pub debt_type: Option<String>,
+    #[serde(default)]
+    pub debt_person_name: Option<String>,
+    #[serde(default)]
     pub tags: Vec<Tag>,
 }
 
@@ -352,6 +360,10 @@ pub struct CreateTransactionInput {
     pub warranty_in_month: Option<i32>,
     #[serde(default)]
     pub tag_ids: Vec<String>,
+    #[serde(default)]
+    pub debt_id: Option<String>,
+    #[serde(default)]
+    pub debt_role: Option<String>,
 }
 
 impl CreateTransactionInput {
@@ -878,6 +890,8 @@ mod tests {
             payment_type: PaymentType::Cash,
             warranty_in_month: 0,
             tag_ids: vec![],
+            debt_id: None,
+            debt_role: None,
             created_at: "2026-10-29T14:30:00Z".into(),
         };
 

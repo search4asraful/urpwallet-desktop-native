@@ -1515,7 +1515,9 @@ body.privacy-mode .maskable {
   z-index: 300;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 8px;
+  max-width: calc(100vw - 44px);
 }
 
 .toast {
@@ -1526,11 +1528,16 @@ body.privacy-mode .maskable {
   color: var(--text-primary);
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.4;
   box-shadow: var(--shadow);
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 380px;
+  max-width: min(380px, 100%);
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   animation: modalIn 0.16s ease;
 }
 

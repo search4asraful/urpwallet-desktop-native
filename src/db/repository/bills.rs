@@ -276,6 +276,8 @@ pub fn execute_bill_payment(
             payment_type: None,
             warranty_in_month: None,
             tag_ids: bill.tag_ids.clone(),
+            debt_id: None,
+            debt_role: None,
         },
     )?;
 
@@ -328,6 +330,8 @@ pub fn settle_overdue_bill(conn: &mut Connection, id: &str) -> DbResult<usize> {
                 payment_type: None,
                 warranty_in_month: None,
                 tag_ids: bill.tag_ids.clone(),
+                debt_id: None,
+                debt_role: None,
             },
         )?;
 
@@ -390,6 +394,8 @@ pub fn process_due_auto_bills(conn: &mut Connection) -> DbResult<Vec<AutoRecorde
                     payment_type: None,
                     warranty_in_month: None,
                     tag_ids: bill.tag_ids.clone(),
+                    debt_id: None,
+                    debt_role: None,
                 },
             )?;
 

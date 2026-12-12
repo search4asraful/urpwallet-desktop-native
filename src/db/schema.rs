@@ -301,6 +301,23 @@ pub fn run_migrations(conn: &mut Connection) -> DbResult<()> {
         tx.commit()?;
     }
 
+    // Migration 9: Add debt_id and debt_role to transactions for linking auto-created debt/loan transactions
+    if !applied.contains(&9) {
+        let tx = conn.transaction()?;
+        if !column_exists(&tx, "transactions", "debt_id")? {
+            tx.execute_batch("ALTER TABLE transactions ADD COLUMN debt_id TEXT;")?;
+        }
+        if !column_exists(&tx, "transactions", "debt_role")? {
+            tx.execute_batch("ALTER TABLE transactions ADD COLUMN debt_role TEXT;")?;
+        }
+        tx.execute_batch("CREATE INDEX IF NOT EXISTS idx_transactions_debt ON transactions(debt_id);")?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+            params![9, "add_transaction_debt_link", Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
     Ok(())
 }
 

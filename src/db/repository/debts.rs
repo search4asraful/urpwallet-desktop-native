@@ -96,6 +96,8 @@ pub fn create_debt(conn: &mut Connection, input: CreateDebtInput) -> DbResult<De
                     payment_type: None,
                     warranty_in_month: None,
                     tag_ids: vec![],
+                    debt_id: Some(id.clone()),
+                    debt_role: Some("principal".to_string()),
                 },
             )?;
         }
@@ -198,6 +200,10 @@ pub fn update_debt(conn: &Connection, id: &str, input: UpdateDebtInput) -> DbRes
 }
 
 pub fn delete_debt(conn: &Connection, id: &str) -> DbResult<()> {
+    conn.execute(
+        "UPDATE transactions SET debt_id = NULL, debt_role = NULL WHERE debt_id = ?1",
+        params![id],
+    )?;
     let rows = conn.execute("DELETE FROM debts WHERE id = ?1", params![id])?;
     if rows == 0 {
         return Err(DbError::NotFound(format!("Debt not found: {id}")));
@@ -261,6 +267,8 @@ pub fn record_debt_payment(
                 payment_type: None,
                 warranty_in_month: None,
                 tag_ids: vec![],
+                debt_id: Some(id.to_string()),
+                debt_role: Some("repayment".to_string()),
             },
         )?;
     }
